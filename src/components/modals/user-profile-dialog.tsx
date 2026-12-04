@@ -1,3 +1,4 @@
+// Dialog for changing the current user's profile photo (center-cropped to a square, then uploaded).
 import React, { useCallback, useEffect, useState } from "react";
 import { Camera, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -19,6 +20,7 @@ interface UserProfileDialogProps {
   onProfileChanged?: () => void;
 }
 
+/** Click the avatar to pick an image; preview updates immediately, upload runs in background. */
 export function UserProfileDialog({
   open,
   onOpenChange,
@@ -29,10 +31,12 @@ export function UserProfileDialog({
   const [localProfileUrl, setLocalProfileUrl] = useState(profileUrl);
   const [isLoading, setIsLoading] = useState(false);
 
+  // Re-sync the preview when the parent passes a new profile URL.
   useEffect(() => {
     setLocalProfileUrl(profileUrl);
   }, [profileUrl]);
 
+  // POST the cropped image as multipart form data and notify the parent on success.
   const uploadProfile = async (croppedFile: File) => {
     const param = new FormData();
     param.append("profilePicture", croppedFile);
@@ -54,6 +58,7 @@ export function UserProfileDialog({
     }
   };
 
+  // Validate type, crop to square via canvas, show preview, then upload.
   const handleImageChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];

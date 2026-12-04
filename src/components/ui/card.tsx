@@ -1,3 +1,4 @@
+// shadcn/ui Card layout primitives (Card, CardHeader, CardContent, ...).
 import * as React from "react"
 
 import { cn } from "@/lib/utils"

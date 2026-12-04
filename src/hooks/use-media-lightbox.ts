@@ -1,6 +1,8 @@
+// State for the full-screen image/video lightbox (slides, current index, open/close).
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { getMediaItems, isViewable } from "@/lib/media-items";
 
+/** One lightbox slide = one image/video attachment, plus message metadata for actions. */
 export interface MediaSlide {
   type: "image" | "video";
   src?: string;
@@ -22,6 +24,10 @@ export interface MediaSlide {
   created?: string;
 }
 
+/**
+ * Builds lightbox slides from the chat's messages. Use `openMedia` from a bubble,
+ * `openMediaFromList` from a media gallery; pass `slides`/`currentIndex` to the lightbox.
+ */
 export default function useMediaLightbox(formattedMessages: any[]) {
   const [isOpen, setIsOpen] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -63,6 +69,7 @@ export default function useMediaLightbox(formattedMessages: any[]) {
     return out;
   }, [formattedMessages]);
 
+  // Slides passed in from outside the chat (gallery / fallback); used when `useExternal` is true.
   const [externalSlides, setExternalSlides] = useState<MediaSlide[]>([]);
   const [useExternal, setUseExternal] = useState(false);
 
@@ -77,6 +84,7 @@ export default function useMediaLightbox(formattedMessages: any[]) {
   const activeSlides = useExternal ? externalSlides : messageSlides;
   const currentSlideResolved = activeSlides[currentIndex] as MediaSlide | undefined;
 
+  // Open the lightbox on a media item from the loaded chat messages.
   const openMedia = useCallback(
     (
       mediaPath: string,
@@ -192,6 +200,7 @@ export default function useMediaLightbox(formattedMessages: any[]) {
     []
   );
 
+  // Close the lightbox.
   const close = useCallback(() => setIsOpen(false), []);
 
   // Close lightbox on browser back

@@ -16,9 +16,11 @@
  *    must not move when someone else votes.
  */
 import { apiHeader, getData } from "@/lib/api-helper";
+import { getEncodedCookie } from "@/lib/encryption";
 
 // ── Models ──────────────────────────────────────────────────────────
 
+/** One person who voted, as shown in the voters list. */
 export interface PollVoter {
   /** Arrives as a string even though it is numeric. */
   chatuserId: string;
@@ -31,6 +33,7 @@ export interface PollVoter {
   optionId?: string;
 }
 
+/** One answer choice with its vote count and first few voters. */
 export interface PollOption {
   /** Minted client-side at creation; the server stores it verbatim. */
   optionId: string;
@@ -44,6 +47,7 @@ export interface PollOption {
   votersTruncated?: boolean;
 }
 
+/** The full poll tally carried on `message.poll`. */
 export interface Poll {
   /** Opaque — never sent back. Everything addresses a poll by `messageId`. */
   pollId?: string;
@@ -62,6 +66,30 @@ export interface Poll {
   canClose?: boolean;
   /** Ours to keep — absent on every broadcast. */
   myVotes?: string[];
+
+  // ── Mandatory / scheduled / audience (all optional; missing = default) ──
+  /** The poll's audience must answer it (blocks their ERP attendance). */
+  isMandatory?: boolean;
+  /** When voting opens; null = opened at send. */
+  startsAt?: string | null;
+  /** False until `startsAt` passes. Missing = started. */
+  isStarted?: boolean;
+  /** Auto-close time; null = open until closed by hand. */
+  expiresAt?: string | null;
+  /** null = whole group. Ids arrive as STRINGS; gender may be null. */
+  audience?: PollAudience | null;
+  /** Addressed only: THIS user owes the poll an answer right now. */
+  answerRequired?: boolean;
+  /** Addressed only: THIS user is someone the poll is for. */
+  inAudience?: boolean;
+}
+
+export type PollGender = "MALE" | "FEMALE" | "OTHER";
+
+/** Who a poll is for: one gender, plus named people (an OR). */
+export interface PollAudience {
+  gender?: PollGender | null;
+  chatuserIds?: Array<string | number>;
 }
 
 // ── Reject codes ────────────────────────────────────────────────────
@@ -77,6 +105,10 @@ const PERMANENT_CODES = new Set([
   "POLL_OPTION_NOT_FOUND",
   "POLL_INVALID_VOTE",
   "POLL_FORBIDDEN",
+  // Mandatory / scheduled / audience polls.
+  "POLL_NOT_STARTED",
+  "POLL_ANSWER_REQUIRED",
+  "POLL_NOT_IN_AUDIENCE",
 ]);
 
 /** Create-time rejections. A rejected create writes nothing server-side. */
@@ -84,19 +116,30 @@ const CREATE_CODES = new Set([
   "POLL_INVALID_QUESTION",
   "POLL_INVALID_OPTIONS",
   "POLL_DUPLICATE_OPTION",
+  "POLL_MANDATORY_NOT_ALLOWED",
+  "POLL_INVALID_SCHEDULE",
+  "POLL_INVALID_AUDIENCE",
 ]);
 
+/** Vote/close rejection that must NOT be retried — revert the optimistic change. */
 export function isPermanentPollCode(code: unknown): boolean {
   return typeof code === "string" && PERMANENT_CODES.has(code);
 }
 
+/** Poll-create validation failure — show it in the compose form. */
 export function isCreatePollCode(code: unknown): boolean {
   return typeof code === "string" && CREATE_CODES.has(code);
 }
 
-/** The message is already a tombstone — revert, but say nothing. */
+/**
+ * Revert, but say nothing:
+ *  - POLL_NOT_FOUND — the message is already a tombstone;
+ *  - POLL_CLOSED — the poll closed under us (often because the last eligible
+ *    member just voted and the server auto-closed it). Not an error: the
+ *    bubble simply shows the closed poll.
+ */
 export function isSilentPollCode(code: unknown): boolean {
-  return code === "POLL_NOT_FOUND";
+  return code === "POLL_NOT_FOUND" || code === "POLL_CLOSED";
 }
 
 // ── The six state rules ─────────────────────────────────────────────
@@ -138,11 +181,110 @@ export function pollShowsResults(
   isCreator: boolean
 ): boolean {
   if (!poll) return false;
+  // Not open yet — there is nothing to show, for anyone.
+  if (!pollIsStarted(poll)) return false;
   return (
-    isAdminBuild() || isCreator || myVotesOf(poll).length > 0 || !!poll.isClosed
+    isAdminBuild() ||
+    isCreator ||
+    myVotesOf(poll).length > 0 ||
+    !!poll.isClosed ||
+    // Someone the poll isn't for sees it read-only, results included.
+    inAudienceOf(poll) === false
   );
 }
 
+// ── Mandatory / scheduled / audience helpers ────────────────────────
+
+/** A payload without `isStarted` predates scheduling — it is open. */
+export function pollIsStarted(poll: Poll | null | undefined): boolean {
+  return poll?.isStarted !== false;
+}
+
+/** The poll's end time has passed on OUR clock (safe to show it as closed). */
+export function pollIsExpired(poll: Poll | null | undefined, now = Date.now()): boolean {
+  if (!poll?.expiresAt) return false;
+  const t = new Date(poll.expiresAt).getTime();
+  return Number.isFinite(t) && t <= now;
+}
+
+/** Closed by the server, or past `expiresAt` locally. */
+export function pollIsEffectivelyClosed(poll: Poll | null | undefined, now = Date.now()): boolean {
+  return !!poll?.isClosed || pollIsExpired(poll, now);
+}
+
+/** This user's chatuserId, as a string. */
+function myChatuserId(): string {
+  return String(getEncodedCookie("chatuserId") || "");
+}
+
+/**
+ * Whether THIS user is in the poll's audience.
+ *
+ * The addressed `inAudience` wins. Without one (a poll first seen on a
+ * broadcast) it is a display hint: whole group → yes; named → yes. A gender
+ * audience can't be judged here, so it is `undefined` (unknown) and voting
+ * stays open — the server answers POLL_NOT_IN_AUDIENCE if it was wrong, and
+ * the addressed re-read that follows a new audience poll fixes it anyway.
+ */
+export function inAudienceOf(poll: Poll | null | undefined): boolean | undefined {
+  if (!poll) return undefined;
+  if (typeof poll.inAudience === "boolean") return poll.inAudience;
+  const audience = poll.audience;
+  if (!audience) return true;
+  const me = myChatuserId();
+  const ids = (audience.chatuserIds || []).map(String);
+  if (me && ids.includes(me)) return true;
+  if (audience.gender) return undefined;
+  return false;
+}
+
+/** Voting is enabled: open, started, and for us. */
+export function pollAcceptsVotes(poll: Poll | null | undefined, now = Date.now()): boolean {
+  if (!poll) return false;
+  return (
+    !pollIsEffectivelyClosed(poll, now) &&
+    pollIsStarted(poll) &&
+    inAudienceOf(poll) !== false
+  );
+}
+
+/** "You must answer" — ONLY from an addressed `answerRequired: true`. */
+export function pollAnswerRequired(poll: Poll | null | undefined, now = Date.now()): boolean {
+  return !!poll?.answerRequired && !pollIsEffectivelyClosed(poll, now);
+}
+
+const GENDER_LABEL: Record<string, string> = {
+  MALE: "Men",
+  FEMALE: "Women",
+  OTHER: "Other gender",
+};
+
+/** Human label for a gender audience ("Women"). */
+export function genderLabel(gender: string | null | undefined): string {
+  return gender ? GENDER_LABEL[gender] || gender : "";
+}
+
+/**
+ * "Women", "Asha, Ravi", "Women + 2 people" — ids resolved through
+ * `nameOf` (the group's member list); unknown ids count as people.
+ */
+export function describeAudience(
+  audience: PollAudience | null | undefined,
+  nameOf: (chatuserId: string) => string | undefined
+): string {
+  if (!audience) return "";
+  const ids = (audience.chatuserIds || []).map(String);
+  const gender = genderLabel(audience.gender);
+  const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
+  if (gender) return ids.length ? `${gender} + ${people(ids.length)}` : gender;
+  if (!ids.length) return "";
+  const names = ids.map((id) => nameOf(id)).filter(Boolean) as string[];
+  if (names.length === ids.length && ids.length <= 3) return names.join(", ");
+  if (names.length >= 2) return `${names.slice(0, 2).join(", ")} + ${ids.length - 2} more`;
+  return people(ids.length);
+}
+
+/** This user's selected option ids ([] when none or unknown). */
 export function myVotesOf(poll: Poll | null | undefined): string[] {
   return Array.isArray(poll?.myVotes) ? poll.myVotes : [];
 }
@@ -169,7 +311,12 @@ export function mergePoll(
   // Nothing held yet — take the payload as-is. (A `newMessage` broadcast has no
   // `myVotes`; for a poll that new it is empty anyway.)
   if (!current) {
-    return { ...incoming, myVotes: myVotesOf(incoming) };
+    if (addressed) return { ...incoming, myVotes: myVotesOf(incoming) };
+    // A broadcast carries no per-caller fields: leave `inAudience` to the
+    // display hint and assume nothing is owed until an addressed copy lands.
+    const fresh: Poll = { ...incoming, myVotes: myVotesOf(incoming), answerRequired: false };
+    delete fresh.inAudience;
+    return fresh;
   }
 
   const currentRev = Number(current.revision ?? -1);
@@ -182,6 +329,15 @@ export function mergePoll(
   // Never let a broadcast take the Close control away — it reports `false` for
   // everyone, viewer or not.
   const canClose = addressed ? !!incoming.canClose : !!current.canClose;
+  // Same rule for the other two per-caller fields.
+  let answerRequired = addressed
+    ? !!incoming.answerRequired
+    : !!current.answerRequired;
+  const inAudience = addressed
+    ? typeof incoming.inAudience === "boolean"
+      ? incoming.inAudience
+      : current.inAudience
+    : current.inAudience;
 
   if (incomingRev <= currentRev) {
     // Stale tally — but an addressed payload still corrects who *I* am, which
@@ -190,12 +346,25 @@ export function mergePoll(
       myVotes === current.myVotes ||
       (myVotes.length === myVotesOf(current).length &&
         myVotes.every((id) => myVotesOf(current).includes(id)));
-    if (sameVotes && canClose === !!current.canClose) return current;
-    return { ...current, myVotes, canClose };
+    if (current.isClosed) answerRequired = false;
+    if (
+      sameVotes &&
+      canClose === !!current.canClose &&
+      answerRequired === !!current.answerRequired &&
+      inAudience === current.inAudience
+    )
+      return current;
+    return { ...current, myVotes, canClose, answerRequired, inAudience };
   }
 
-  // Real change — replace wholesale, carrying our own two fields across.
-  return { ...incoming, myVotes, canClose };
+  // A closed poll is owed by nobody — a broadcast close clears it locally.
+  if (incoming.isClosed) answerRequired = false;
+
+  // Real change — replace wholesale, carrying our own fields across.
+  const merged: Poll = { ...incoming, myVotes, canClose, answerRequired };
+  if (inAudience === undefined) delete merged.inAudience;
+  else merged.inAudience = inAudience;
+  return merged;
 }
 
 /**
@@ -234,8 +403,17 @@ export function applySelectionLocally(poll: Poll, optionIds: string[]): Poll {
  * The complete selection after clicking `optionId` — never a delta.
  * `[]` is a retraction, a real operation, and must not be short-circuited.
  */
-export function nextSelection(poll: Poll, optionId: string): string[] {
+export function nextSelection(poll: Poll, optionId: string): string[] | null {
   const current = myVotesOf(poll);
+  // A mandatory answer can be CHANGED, never removed: deselecting the last
+  // option is a no-op here (the server would answer POLL_ANSWER_REQUIRED).
+  if (poll.isMandatory && current.length > 0) {
+    if (poll.allowMultiple) {
+      if (current.length === 1 && current[0] === optionId) return null;
+    } else if (current.length === 1 && current[0] === optionId) {
+      return null;
+    }
+  }
   if (poll.allowMultiple) {
     return current.includes(optionId)
       ? current.filter((id) => id !== optionId)
@@ -247,25 +425,102 @@ export function nextSelection(poll: Poll, optionId: string): string[] {
 
 // ── Compose-side validation ─────────────────────────────────────────
 
+/** Compose limits mirroring the server's validation. */
 export const POLL_QUESTION_MAX = 255;
 export const POLL_OPTION_MAX = 100;
 export const POLL_MIN_OPTIONS = 2;
 export const POLL_MAX_OPTIONS = 50;
 
+/** An option row in the compose form (may still be blank). */
 export interface PollDraftOption {
   /** Stable across re-orders and removals — used as the React key AND the id. */
   optionId: string;
   text: string;
 }
 
+/** The `poll` object sent when creating a poll message. */
 export interface PollCreatePayload {
   question: string;
   allowMultiple: boolean;
   resultsVisibility: "ALWAYS";
   isAnonymous: false;
   options: Array<{ optionId: string; position: number; text: string }>;
+  // Sent ONLY when the user set them — never `false` / `null` / empty.
+  isMandatory?: true;
+  startsAt?: string;
+  expiresAt?: string;
+  audience?: { gender?: PollGender; chatuserIds?: number[] };
 }
 
+// ── Schedule / audience validation (the server checks again) ────────
+
+export const POLL_MIN_DURATION_MS = 5 * 60 * 1000;
+export const POLL_MAX_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+export const POLL_AUDIENCE_MAX = 1000;
+
+/** The optional extras chosen in the compose form. */
+export interface PollExtrasDraft {
+  isMandatory: boolean;
+  startsAt: Date | null;
+  expiresAt: Date | null;
+  gender: PollGender | null;
+  chatuserIds: number[];
+}
+
+export interface PollExtrasValidation {
+  scheduleError?: string;
+  audienceError?: string;
+  extras: Partial<PollCreatePayload>;
+}
+
+/** §3.2 / §3.4 rules, and the extras object to spread into the payload. */
+export function validatePollExtras(
+  draft: PollExtrasDraft,
+  isGroup: boolean,
+  now = Date.now()
+): PollExtrasValidation {
+  const extras: Partial<PollCreatePayload> = {};
+  let scheduleError: string | undefined;
+  let audienceError: string | undefined;
+
+  const start = draft.startsAt?.getTime();
+  const end = draft.expiresAt?.getTime();
+
+  if (start !== undefined) {
+    if (!Number.isFinite(start)) scheduleError = "Pick a valid start time.";
+    else if (start - now > POLL_MAX_WINDOW_MS)
+      scheduleError = "The poll must open within 30 days.";
+    // A past start is allowed — it simply opens now.
+  }
+  if (!scheduleError && end !== undefined) {
+    const opens = start !== undefined ? Math.max(start, now) : now;
+    if (!Number.isFinite(end)) scheduleError = "Pick a valid end time.";
+    else if (end - opens < POLL_MIN_DURATION_MS)
+      scheduleError = "The poll must stay open at least 5 minutes.";
+    else if (end - opens > POLL_MAX_WINDOW_MS)
+      scheduleError = "The poll can stay open at most 30 days.";
+  }
+  if (draft.startsAt && start !== undefined && Number.isFinite(start))
+    extras.startsAt = draft.startsAt.toISOString();
+  if (draft.expiresAt && end !== undefined && Number.isFinite(end))
+    extras.expiresAt = draft.expiresAt.toISOString();
+
+  if (isGroup) {
+    if (draft.isMandatory) extras.isMandatory = true;
+    if (draft.chatuserIds.length > POLL_AUDIENCE_MAX)
+      audienceError = `Pick at most ${POLL_AUDIENCE_MAX} people.`;
+    if (draft.gender || draft.chatuserIds.length) {
+      extras.audience = {
+        ...(draft.gender ? { gender: draft.gender } : {}),
+        ...(draft.chatuserIds.length ? { chatuserIds: draft.chatuserIds } : {}),
+      };
+    }
+  }
+
+  return { scheduleError, audienceError, extras };
+}
+
+/** Result of validatePollDraft; `payload` is set only when `ok`. */
 export interface PollDraftValidation {
   ok: boolean;
   questionError?: string;
@@ -356,6 +611,7 @@ export function mintOptionId(): string {
 
 // ── Voters — the only REST call ─────────────────────────────────────
 
+// Voters fetched per request.
 const VOTERS_PAGE_SIZE = 50;
 /** Stop runaway paging even if the server keeps handing back cursors. */
 const VOTERS_MAX_PAGES = 20;
@@ -365,6 +621,7 @@ interface VotersPage {
   nextCursor?: string;
 }
 
+// GET chat/poll/voters — one cursor page of voters (optionally for one option); null on failure.
 async function fetchVotersPage(
   messageId: string,
   optionId: string | undefined,
@@ -389,6 +646,7 @@ async function fetchVotersPage(
   };
 }
 
+/** What fetchAllPollVoters returns. */
 export interface VotersResult {
   voters: PollVoter[];
   /** True when a page failed — keep what was collected and say so. */
@@ -459,4 +717,95 @@ export function inlineVoters(poll: Poll): PollVoter[] {
 /** True when any option holds more voters than the inline 20. */
 export function hasTruncatedVoters(poll: Poll): boolean {
   return (poll.options || []).some((option) => !!option.votersTruncated);
+}
+
+// ── Mandatory polls — pending list and report ───────────────────────
+
+/** One unanswered mandatory poll, as listed for the pending banner. */
+export interface PendingMandatoryPoll {
+  messageId: string;
+  talkId: string;
+  talkName: string;
+  question: string;
+  createdBy: { chatuserId: string; name: string } | null;
+  sentAt: string;
+  startsAt: string | null;
+  expiresAt: string | null;
+}
+
+export interface PendingMandatoryPolls {
+  pendingCount: number;
+  polls: PendingMandatoryPoll[];
+}
+
+/** GET chat/poll/mandatory/pending — null on any failure (never a logout). */
+export async function fetchPendingMandatoryPolls(): Promise<PendingMandatoryPolls | null> {
+  try {
+    const response: any = await getData(
+      "chat/poll/mandatory/pending",
+      {},
+      apiHeader(false, 0)
+    );
+    if (String(response?.data?.status) !== "200") return null;
+    const data = response.data.data || {};
+    const polls: PendingMandatoryPoll[] = Array.isArray(data.polls) ? data.polls : [];
+    return {
+      pendingCount: Number(data.pendingCount ?? polls.length) || 0,
+      polls,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface MandatoryReportPerson {
+  chatuserId: string;
+  userType: string;
+  name: string;
+  profile: string | null;
+  answeredAt?: string;
+}
+
+export interface MandatoryPollReport {
+  messageId: string;
+  isClosed: boolean;
+  requiredCount: number;
+  answeredCount: number;
+  pendingCount: number;
+  answered: MandatoryReportPerson[];
+  pending: MandatoryReportPerson[];
+}
+
+/**
+ * GET chat/poll/mandatory/report. Envelope 422 (not creator / super admin, or
+ * not mandatory) and 404 (gone) come back as `{ error }` — shown, never a logout.
+ */
+export async function fetchMandatoryPollReport(
+  messageId: string
+): Promise<{ report?: MandatoryPollReport; error?: string }> {
+  try {
+    const response: any = await getData(
+      "chat/poll/mandatory/report",
+      { messageId },
+      apiHeader(false, 0)
+    );
+    const envelope = response?.data;
+    if (String(envelope?.status) !== "200") {
+      return { error: envelope?.message || "Couldn't load responses." };
+    }
+    const d = envelope.data || {};
+    return {
+      report: {
+        messageId: String(d.messageId ?? messageId),
+        isClosed: !!d.isClosed,
+        requiredCount: Number(d.requiredCount) || 0,
+        answeredCount: Number(d.answeredCount) || 0,
+        pendingCount: Number(d.pendingCount) || 0,
+        answered: Array.isArray(d.answered) ? d.answered : [],
+        pending: Array.isArray(d.pending) ? d.pending : [],
+      },
+    };
+  } catch {
+    return { error: "Couldn't load responses." };
+  }
 }

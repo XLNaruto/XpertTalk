@@ -1,9 +1,11 @@
+// Custom (not shadcn) 12-hour time picker: hour/minute/AM-PM columns in a popover; can block past times.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Clock } from "lucide-react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
+/** Time stored in 24-hour form; the UI shows it as 12-hour + AM/PM. */
 export interface TimeValue {
   /** 0–23. */
   hours: number;
@@ -11,6 +13,7 @@ export interface TimeValue {
   minutes: number;
 }
 
+/** Controlled props: parent owns the TimeValue. */
 interface TimePickerProps {
   value: TimeValue | null;
   onChange: (value: TimeValue) => void;
@@ -22,10 +25,31 @@ interface TimePickerProps {
   /** Paints the destructive border when the field failed validation. */
   invalid?: boolean;
   className?: string;
+  /**
+   * The day this time belongs to. When it is today, times that have already
+   * passed (up to the current minute) are disabled; a past day disables all.
+   */
+  date?: Date | null;
 }
 
+// Hour column values 1..12.
 const HOURS_12 = Array.from({ length: 12 }, (_, i) => i + 1);
 
+/**
+ * Minute-of-day before which times on `date` are in the past: the next minute
+ * when `date` is today, past the end of the day for an earlier day, else null.
+ */
+function minuteOfDayFloor(date: Date | null | undefined): number | null {
+  if (!date) return null;
+  const now = new Date();
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (day > today) return null;
+  if (day < today) return 24 * 60;
+  return now.getHours() * 60 + now.getMinutes() + 1;
+}
+
+// Display label for the trigger, e.g. "09:05 PM".
 function formatTimeValue({ hours, minutes }: TimeValue): string {
   const period = hours >= 12 ? "PM" : "AM";
   const h12 = hours % 12 === 0 ? 12 : hours % 12;
@@ -35,6 +59,7 @@ function formatTimeValue({ hours, minutes }: TimeValue): string {
   )} ${period}`;
 }
 
+/** Input-style trigger + 3-column popover. Each column click emits immediately; "Done" just closes. */
 export function TimePicker({
   value,
   onChange,
@@ -44,6 +69,7 @@ export function TimePicker({
   disabled,
   invalid,
   className,
+  date,
 }: TimePickerProps) {
   const [open, setOpen] = useState(false);
 
@@ -53,6 +79,7 @@ export function TimePicker({
   const period: "AM" | "PM" = hours24 >= 12 ? "PM" : "AM";
   const hour12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
 
+  // Minute column values (every `minuteStep` minutes).
   const minutes = useMemo(() => {
     const list = [];
     for (let m = 0; m < 60; m += Math.max(1, minuteStep)) list.push(m);
@@ -64,14 +91,29 @@ export function TimePicker({
     return list;
   }, [minuteStep, value]);
 
+  // Earliest selectable minute-of-day, or null when every time is allowed.
+  const minTotal = minuteOfDayFloor(date);
+  const lastMinute = minutes[minutes.length - 1] ?? 0;
+  const isPast = (h24: number, m: number) =>
+    minTotal !== null && h24 * 60 + m < minTotal;
+  const toH24 = (h12: number, p: "AM" | "PM") => (p === "PM" ? (h12 % 12) + 12 : h12 % 12);
+
+  // Merge one changed column into the current draft and report it to the parent.
   const emit = (next: { hour12?: number; minutes?: number; period?: "AM" | "PM" }) => {
     const h = next.hour12 ?? hour12;
     const p = next.period ?? period;
-    const base = h % 12; // 12 AM → 0, 12 PM → 12
-    onChange({
-      hours: p === "PM" ? base + 12 : base,
-      minutes: next.minutes ?? draft.minutes,
-    });
+    let out: TimeValue = { hours: toH24(h, p), minutes: next.minutes ?? draft.minutes };
+    // Snap a past pick forward to the first allowed slot (same hour if possible).
+    if (isPast(out.hours, out.minutes)) {
+      for (let hh = out.hours; hh < 24; hh++) {
+        const m = minutes.find((mm) => !isPast(hh, mm));
+        if (m !== undefined) {
+          out = { hours: hh, minutes: m };
+          break;
+        }
+      }
+    }
+    onChange(out);
   };
 
   return (
@@ -115,6 +157,7 @@ export function TimePicker({
               key: h,
               text: String(h).padStart(2, "0"),
               selected: !!value && h === hour12,
+              disabled: isPast(toH24(h, period), lastMinute),
             }))}
             onPick={(h) => emit({ hour12: h })}
           />
@@ -125,6 +168,7 @@ export function TimePicker({
               key: m,
               text: String(m).padStart(2, "0"),
               selected: !!value && m === draft.minutes,
+              disabled: isPast(hours24, m),
             }))}
             onPick={(m) => emit({ minutes: m })}
           />
@@ -135,6 +179,7 @@ export function TimePicker({
               key: p,
               text: p,
               selected: !!value && p === period,
+              disabled: isPast(p === "AM" ? 11 : 23, lastMinute),
             }))}
             onPick={(p) => emit({ period: p })}
           />
@@ -157,6 +202,7 @@ export function TimePicker({
   );
 }
 
+// One scrollable column of selectable options (hour, minute or AM/PM).
 function Column<T extends string | number>({
   label,
   items,
@@ -164,7 +210,7 @@ function Column<T extends string | number>({
   open,
 }: {
   label: string;
-  items: { key: T; text: string; selected: boolean }[];
+  items: { key: T; text: string; selected: boolean; disabled?: boolean }[];
   onPick: (key: T) => void;
   open: boolean;
 }) {
@@ -186,12 +232,14 @@ function Column<T extends string | number>({
             key={item.key}
             ref={item.selected ? selectedRef : undefined}
             type="button"
+            disabled={item.disabled}
             onClick={() => onPick(item.key)}
             className={cn(
               "w-full cursor-pointer rounded-md py-1.5 text-center text-sm transition-colors",
+              "disabled:cursor-not-allowed disabled:opacity-35",
               item.selected
                 ? "bg-primary font-semibold text-primary-foreground"
-                : "text-foreground hover:bg-accent"
+                : "text-foreground hover:bg-accent disabled:hover:bg-transparent"
             )}
           >
             {item.text}

@@ -1,5 +1,6 @@
+// Group member rows with admin badge and (for group admins) a Make/Remove Admin + Remove menu.
 import React, { useCallback } from "react";
-import { MoreVertical, Shield, UserMinus } from "lucide-react";
+import { Mars, MoreVertical, Shield, UserMinus, Venus } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared/user-avatar";
@@ -12,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+/** Group participant from the API. externalType "ADMIN" = system admin (cannot be managed). */
 export interface GroupMember {
   chatuserId: string | number;
   externalType: string;
@@ -19,6 +21,8 @@ export interface GroupMember {
   profile: string;
   talkparticipantId: string;
   isGroupAdmin: boolean;
+  /** "MALE" | "FEMALE" | null — anything else is treated as not set. */
+  gender?: string | null;
 }
 
 interface MemberListProps {
@@ -27,8 +31,20 @@ interface MemberListProps {
   currentUserId: string;
   onRemove: (talkparticipantId: string) => void;
   onToggleAdmin: (talkparticipantId: string, currentIsAdmin: boolean) => void;
+  /** Shown when `members` is empty. */
+  emptyText?: string;
 }
 
+// Small male/female mark next to a name; nothing for any other value.
+function GenderMark({ gender }: { gender?: string | null }) {
+  if (gender === "MALE")
+    return <Mars aria-label="Male" className="h-3 w-3 shrink-0 text-sky-500" />;
+  if (gender === "FEMALE")
+    return <Venus aria-label="Female" className="h-3 w-3 shrink-0 text-pink-500" />;
+  return null;
+}
+
+// One member row; the action menu shows only for group admins acting on other non-system users.
 const MemberItem = React.memo(function MemberItem({
   member,
   isGroupAdmin,
@@ -61,6 +77,7 @@ const MemberItem = React.memo(function MemberItem({
           <span className="truncate text-[13px] font-medium text-foreground">
             {member.name}
           </span>
+          <GenderMark gender={member.gender} />
           {isSelf && (
             <span className="text-[10px] text-muted-foreground/50">You</span>
           )}
@@ -111,12 +128,14 @@ const MemberItem = React.memo(function MemberItem({
   );
 });
 
+/** Memoized list of group members; actions are delegated to the parent via callbacks. */
 export const MemberList = React.memo(function MemberList({
   members,
   isGroupAdmin,
   currentUserId,
   onRemove,
   onToggleAdmin,
+  emptyText = "No members found",
 }: MemberListProps) {
   const handleRemove = useCallback(
     (id: string) => onRemove(id),
@@ -131,7 +150,7 @@ export const MemberList = React.memo(function MemberList({
   if (members.length === 0) {
     return (
       <p className="py-12 text-center text-sm text-muted-foreground/60">
-        No members found
+        {emptyText}
       </p>
     );
   }

@@ -1,3 +1,4 @@
+// Username/password login form (react-hook-form + zod). On success stores token cookies and reloads.
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -7,8 +8,10 @@ import { useAuth } from "@/providers/auth-provider";
 import { login } from "@/lib/auth-requests";
 import { setEncodedCookieOneYear } from "@/lib/encryption";
 
+// Build flavour ("employee" | "admin"); admin builds mask the username field.
 const userStage = import.meta.env.VITE_APP_USER || "employee";
 
+// Client-side validation: both fields required.
 const loginSchema = z.object({
   username: z.string().min(1, "Username is required"),
   password: z.string().min(1, "Password is required"),
@@ -16,6 +19,7 @@ const loginSchema = z.object({
 
 type LoginValues = z.infer<typeof loginSchema>;
 
+/** Login form shown on the auth page; shows server/network errors inline. */
 export function LoginForm() {
   const { saveAuth } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
@@ -28,6 +32,7 @@ export function LoginForm() {
 
   const isSubmitting = form.formState.isSubmitting;
 
+  // Call login API; on 200 persist token + chatuserId cookies, save auth, and reload into the app.
   const onSubmit = async (values: LoginValues) => {
     setError("");
     try {

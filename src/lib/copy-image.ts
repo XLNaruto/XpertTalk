@@ -7,6 +7,7 @@
 
 import { encodeBitmapToBlob } from "@/lib/image-encode";
 
+// Re-encode any image blob as PNG (the clipboard's universal format).
 async function convertToPng(blob: Blob): Promise<Blob> {
   const bitmap = await createImageBitmap(blob);
   try {
@@ -16,6 +17,7 @@ async function convertToPng(blob: Blob): Promise<Blob> {
   }
 }
 
+// Feature-check ClipboardItem.supports(); older browsers lack it, so assume no.
 function clipboardSupports(type: string): boolean {
   const supports = (ClipboardItem as any)?.supports;
   return typeof supports === "function" ? supports(type) : false;
@@ -46,6 +48,7 @@ export async function prewarmImage(url: string): Promise<void> {
   }
 }
 
+/** Copy the image at `url` to the clipboard. Throws if unsupported or the fetch fails. */
 export async function copyImageToClipboard(url: string): Promise<void> {
   if (!url) throw new Error("No image URL");
   if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {

@@ -1,3 +1,4 @@
+// Link-preview cards: URL extraction from message text plus a cached unfurl API client.
 import { apiHeader, postData } from "@/lib/api-helper";
 import logger from "@/lib/logger";
 
@@ -6,6 +7,7 @@ import logger from "@/lib/logger";
 // couldn't fetch anything — `ok: false` with a guessed title, so the client can
 // still render a plain link chip.
 
+/** Unfurled link data returned by the server (`ok: false` = render a plain link chip). */
 export interface LinkPreview {
   ok: boolean;
   cached?: boolean;
@@ -106,10 +108,15 @@ const inflight = new Map<string, Promise<LinkPreview | null>>();
 const failedAt = new Map<string, number>();
 const FAILURE_COOLDOWN_MS = 60_000;
 
+/** Synchronous cache lookup — lets a bubble render its card on first paint. */
 export function getCachedLinkPreview(url: string): LinkPreview | undefined {
   return resolved.get(url);
 }
 
+/**
+ * POST chat/link/preview — returns the preview (cached, de-duplicated), or null
+ * on a transport failure. `refresh: true` bypasses both caches.
+ */
 export async function fetchLinkPreview(
   url: string,
   opts?: { refresh?: boolean }

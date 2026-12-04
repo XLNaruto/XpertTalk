@@ -12,11 +12,13 @@ import type { EventRecord } from "@/lib/events-api";
 
 export type ReminderType = "daily" | "hourly" | "final";
 
+/** One predicted reminder: which kind and when it fires. */
 export interface ReminderRow {
   type: ReminderType;
   at: Date;
 }
 
+// Durations in milliseconds.
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
@@ -163,6 +165,7 @@ export function formatShortDateTime(iso: string): string {
   return d ? upperMeridiem(shortDateTimeFmt.format(d)) : "—";
 }
 
+/** Local time only, e.g. "6:00 PM". */
 export function formatTime(d: Date): string {
   return upperMeridiem(timeFmt.format(d));
 }

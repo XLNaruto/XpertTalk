@@ -1,5 +1,8 @@
+// IndexedDB store for unsent chat drafts (text + attachments + reply/edit state),
+// one record per talk. Text is obfuscated with lib/encryption; drafts expire after 24h.
 import { encrypt, decrypt } from "@/lib/encryption";
 
+// UTF-8 round-trip helpers so non-Latin text survives the byte-based XOR encryption.
 const stringToBytes = (str: string): Uint8Array =>
   new TextEncoder().encode(str);
 
@@ -9,6 +12,7 @@ const bytesToString = (bytes: Uint8Array): string =>
 // Expiry limit (24 hours)
 const DRAFT_EXPIRY_MS = 24 * 60 * 60 * 1000;
 
+/** Open (or create on first run) the "XLTDDB" database with a `drafts` store keyed by talkId. */
 export const openDraftDB = (): Promise<IDBDatabase> => {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("XLTDDB", 1);
@@ -25,6 +29,7 @@ export const openDraftDB = (): Promise<IDBDatabase> => {
   });
 };
 
+/** Upsert a talk's draft; files are stored as ArrayBuffers. Also prunes expired drafts. */
 export const saveDraftToDB = async (draft: {
   talkId: string;
   message: string;
@@ -87,6 +92,7 @@ export const saveDraftToDB = async (draft: {
   });
 };
 
+/** Load and decrypt one talk's draft, rebuilding File objects; null if none or expired. */
 export const loadDraftFromDB = async (talkId: string) => {
   const db = await openDraftDB();
 
@@ -137,6 +143,10 @@ export const loadDraftFromDB = async (talkId: string) => {
   });
 };
 
+/**
+ * All non-expired drafts (deleting stale ones). Gotcha: records are returned raw —
+ * `message` is still encrypted and attachments are not File objects.
+ */
 export const getAllDraftsFromDB = async () => {
   const db = await openDraftDB();
 

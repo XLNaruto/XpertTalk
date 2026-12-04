@@ -1,3 +1,4 @@
+// Floating "jump to latest" button for the message list.
 import { ArrowDown } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 
@@ -7,6 +8,7 @@ interface ScrollToBottomProps {
   onClick: () => void;
 }
 
+/** Arrow button with an unread-count badge; hidden when already at the bottom. */
 export function ScrollToBottom({
   isVisible,
   unreadCount = 0,

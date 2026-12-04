@@ -1,3 +1,4 @@
+// Dialog listing who reacted to a message, filterable by emoji tab.
 import { useMemo, useState } from "react";
 import {
   Dialog,
@@ -9,6 +10,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { cn } from "@/lib/utils";
 
+/** One user's reaction on a message, as returned by the API. */
 interface Reaction {
   chatuserId: string;
   userName: string;
@@ -38,6 +40,7 @@ interface ReactionDetailsDialogProps {
   reactions: Reaction[];
 }
 
+/** "All" tab plus one tab per distinct emoji, each with a count. */
 export function ReactionDetailsDialog({
   open,
   onOpenChange,
@@ -45,6 +48,7 @@ export function ReactionDetailsDialog({
 }: ReactionDetailsDialogProps) {
   const [activeTab, setActiveTab] = useState<string>("all");
 
+  // Group reactions by emoji -> count, in first-seen order.
   const tabs = useMemo(() => {
     const emojiMap = new Map<string, number>();
     for (const r of reactions) {

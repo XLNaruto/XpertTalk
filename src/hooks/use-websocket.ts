@@ -1,14 +1,21 @@
+// Generic raw WebSocket hook (JSON messages, ping heartbeat, exponential-backoff reconnect).
 import { useRef, useEffect, useCallback, useState } from "react";
 import logger from "@/lib/logger";
 
 interface UseWebSocketOptions {
+  /** Socket URL; null keeps it disconnected. */
   url: string | null;
+  /** Called with each parsed JSON message (pongs are filtered out). */
   onMessage: (data: any) => void;
+  /** Extra values that force a fresh connection when they change. */
   deps: any[];
+  /** Called after every successful (re)connect. */
   onOpen?: () => void;
+  /** Auto-reconnect on close with backoff up to 30s (default true). */
   shouldReconnect?: boolean;
 }
 
+/** Manage one WebSocket connection; returns `{ send, isConnected, reconnect }`. */
 export default function useWebSocket({
   url,
   onMessage,
@@ -31,6 +38,7 @@ export default function useWebSocket({
   const urlRef = useRef(url);
   urlRef.current = url;
 
+  // Open a new socket (closing any old one) and wire up its handlers.
   const connect = useCallback(() => {
     const currentUrl = urlRef.current;
     if (!currentUrl) return;
@@ -62,6 +70,7 @@ export default function useWebSocket({
       onOpenRef.current?.();
     };
 
+    // Closed: stop heartbeat and schedule a reconnect (1s, 2s, 4s… max 30s).
     ws.onclose = (event) => {
       clearInterval(heartbeatInterval);
       setIsConnected(false);
@@ -125,12 +134,14 @@ export default function useWebSocket({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, ...deps]);
 
+  // Send JSON if connected; silently dropped otherwise.
   const send = useCallback((data: any) => {
     if (socketRef.current?.readyState === WebSocket.OPEN) {
       socketRef.current.send(JSON.stringify(data));
     }
   }, []);
 
+  // Reconnect now, resetting the backoff.
   const reconnect = useCallback(() => {
     if (reconnectTimer.current) {
       clearTimeout(reconnectTimer.current);

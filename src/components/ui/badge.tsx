@@ -1,3 +1,4 @@
+// shadcn/ui Badge primitive with cva variants. Prefer reusing over custom pill styles.
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Slot } from "radix-ui"

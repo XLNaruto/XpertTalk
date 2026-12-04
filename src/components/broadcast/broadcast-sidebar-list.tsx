@@ -1,12 +1,19 @@
+// Sidebar body shown when the "Broadcast" chat filter is active.
 import { useEffect, useState } from "react";
 import { History, Loader2, Megaphone, Plus, RefreshCw, Users } from "lucide-react";
 
-import { broadcastPreview, type BroadcastListSummary } from "@/lib/broadcast-api";
+import {
+  broadcastPreview,
+  listTitle,
+  summaryFromDetail,
+  type BroadcastListSummary,
+} from "@/lib/broadcast-api";
 import { formatTimeAgo } from "@/lib/message-formatters";
 import { useBroadcastStore } from "@/stores/broadcast-store";
 import { BroadcastAvatar } from "@/components/broadcast/broadcast-shared";
 import { BroadcastListDialog, type ListDialogMode } from "@/components/broadcast/broadcast-list-dialog";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 /**
@@ -23,6 +30,7 @@ export function BroadcastSidebarList({ onOpenList }: { onOpenList: (id: string) 
   const loadMore = useBroadcastStore((s) => s.loadMoreLists);
   const upsertList = useBroadcastStore((s) => s.upsertList);
   const activeListId = useBroadcastStore((s) => s.activeListId);
+  // Opens the broadcast sheet straight on the History tab.
   const openHistory = () => {
     useBroadcastStore.getState().open();
     useBroadcastStore.getState().setTab("history");
@@ -34,20 +42,14 @@ export function BroadcastSidebarList({ onOpenList }: { onOpenList: (id: string) 
     refresh();
   }, [refresh]);
 
+  // "New list" dialog; on create, add it locally, open it, then refresh from the server.
   const createDialog = (
     <BroadcastListDialog
       mode={dialog}
       onOpenChange={(open) => !open && setDialog(null)}
       onDone={(created) => {
         if (!created) return;
-        upsertList({
-          broadcastlistId: created.broadcastlistId,
-          name: created.name,
-          memberCount: created.memberCount,
-          maxMembers: created.maxMembers,
-          lastBroadcast: null,
-          created: created.created,
-        });
+        upsertList(summaryFromDetail(created));
         onOpenList(created.broadcastlistId);
         refresh();
       }}
@@ -121,16 +123,17 @@ export function BroadcastSidebarList({ onOpenList }: { onOpenList: (id: string) 
           </span>
           <span className="text-[13px] font-semibold text-primary">New broadcast list</span>
         </button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0 rounded-lg text-muted-foreground hover:bg-primary/10 hover:text-primary"
-          title="Broadcast history"
-          aria-label="Broadcast history"
-          onClick={openHistory}
-        >
-          <History className="h-4 w-4" />
-        </Button>
+        <Hint label="Broadcast history">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="shrink-0 rounded-lg text-muted-foreground hover:bg-primary/10 hover:text-primary"
+            aria-label="Broadcast history"
+            onClick={openHistory}
+          >
+            <History className="h-4 w-4" />
+          </Button>
+        </Hint>
       </div>
 
       {lists.map((l) => (
@@ -153,6 +156,7 @@ export function BroadcastSidebarList({ onOpenList }: { onOpenList: (id: string) 
   );
 }
 
+/** Chat-list-style row for one broadcast list; right badge shows pending/failed/missed state. */
 function BroadcastSidebarItem({
   list,
   isActive,
@@ -164,6 +168,7 @@ function BroadcastSidebarItem({
 }) {
   const last = list.lastBroadcast;
   const preview = last ? broadcastPreview(last) : "";
+  // Recipients who didn't get the last broadcast (skipped + failed).
   const missed = last ? (last.skippedCount || 0) + (last.failedCount || 0) : 0;
 
   return (
@@ -193,7 +198,7 @@ function BroadcastSidebarItem({
               isActive ? "text-primary" : "text-foreground"
             )}
           >
-            {list.name}
+            {listTitle(list)}
           </span>
           {last?.created && (
             <span className="whitespace-nowrap text-[10.5px] font-medium text-muted-foreground">

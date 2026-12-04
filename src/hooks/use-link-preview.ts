@@ -1,3 +1,4 @@
+// Link preview (unfurl) cards for URLs found in message text.
 import { useEffect, useState } from "react";
 import {
   extractUrls,
@@ -35,6 +36,7 @@ export function useLinkPreviews(
   const urlKey = urls.join("\n");
   const [fetched, setFetched] = useState<Record<string, LinkPreview | null>>({});
 
+  // Fetch previews for URLs not already cached; ignore answers after unmount/text change.
   useEffect(() => {
     let active = true;
     for (const url of urlKey ? urlKey.split("\n") : []) {

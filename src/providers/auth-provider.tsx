@@ -1,3 +1,4 @@
+// Auth state (token + current user) kept in React context and persisted to localStorage.
 import {
   createContext,
   useContext,
@@ -10,11 +11,13 @@ import {
 import { Loader2 } from "lucide-react";
 
 // ── Models ──────────────────────────────────────────────────────────
+/** Session token saved after login. */
 export interface AuthModel {
   api_token: string;
   refreshToken?: string;
 }
 
+/** Logged-in user profile (held in memory only, not persisted). */
 export interface UserModel {
   id: number;
   username: string;
@@ -30,6 +33,7 @@ export interface UserModel {
 }
 
 // ── Local-storage helpers ───────────────────────────────────────────
+// Also cleared by api-helper's forceUnauthorized — keep the two in sync.
 const AUTH_LOCAL_STORAGE_KEY = "kt-auth-react-v";
 
 function getAuth(): AuthModel | undefined {
@@ -77,13 +81,16 @@ const AuthContext = createContext<AuthContextProps>({
 });
 
 // eslint-disable-next-line react-refresh/only-export-components
+/** Access auth state and actions from any component. */
 export const useAuth = () => useContext(AuthContext);
 
 // ── Provider ────────────────────────────────────────────────────────
+/** Holds auth state; seeds the token from localStorage on first render. */
 export function AuthProvider({ children }: PropsWithChildren) {
   const [auth, setAuthState] = useState<AuthModel | undefined>(getAuth);
   const [currentUser, setCurrentUser] = useState<UserModel | undefined>();
 
+  // Update state and localStorage together; passing undefined logs out.
   const saveAuth = (a: AuthModel | undefined) => {
     setAuthState(a);
     if (a) setAuth(a);
@@ -105,10 +112,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
 }
 
 // ── Init (verify token on mount) ────────────────────────────────────
+/** Shows a spinner until the stored token has been checked once, then renders the app. */
 export function AuthInit({ children }: PropsWithChildren) {
   const { auth, logout } = useAuth();
   const [showSplash, setShowSplash] = useState(true);
 
+  // Runs once on mount: keep a stored token, or clear any half-saved state.
   useEffect(() => {
     // If auth token exists in localStorage, trust it.
     // Real validation happens server-side on every API/WS call.

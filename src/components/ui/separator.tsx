@@ -1,5 +1,6 @@
 "use client"
 
+// shadcn/ui Separator primitive (Radix-based) for horizontal/vertical dividers.
 import * as React from "react"
 import { Separator as SeparatorPrimitive } from "radix-ui"
 

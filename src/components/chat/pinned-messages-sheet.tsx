@@ -1,3 +1,4 @@
+// Side sheet listing a chat's pinned messages, rendered as full message bubbles.
 import { useCallback, useEffect, useState } from "react";
 import { Pin, Loader2 } from "lucide-react";
 import { format } from "date-fns";
@@ -48,6 +49,7 @@ interface PinnedMessagesSheetProps {
   onClosePoll: (messageId: string) => Promise<void>;
 }
 
+/** Pinned messages for `talkId`, cursor-paginated; actions are delegated to the chat. */
 export function PinnedMessagesSheet({
   open,
   onOpenChange,
@@ -144,6 +146,7 @@ export function PinnedMessagesSheet({
     dropMessage(messageId);
   };
 
+  // Delete in the chat and remove the row here immediately.
   const handleDelete = (messageId: string) => {
     onDelete(messageId);
     dropMessage(messageId);

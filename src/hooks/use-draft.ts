@@ -1,3 +1,4 @@
+// Per-chat composer drafts (text, attachments, reply/edit state) persisted in IndexedDB.
 import { useState, useRef, useEffect, useCallback } from "react";
 import logger from "@/lib/logger";
 import {
@@ -8,6 +9,7 @@ import {
 
 // ── Types ─────────────────────────────────────────────────────
 
+/** Everything in the composer that should survive switching chats or reloading. */
 export interface DraftState {
   message: string;
   attachments: File[];
@@ -19,13 +21,20 @@ export interface DraftState {
 }
 
 interface UseDraftOptions {
+  /** Chat the draft belongs to (the IndexedDB key). */
   talkId: string;
+  /** Current composer state — auto-saved 500ms after it stops changing. */
   state: DraftState;
+  /** Called with the saved draft (or null) whenever `talkId` changes. */
   onDraftLoaded: (draft: DraftState | null) => void;
 }
 
 // ── Hook ──────────────────────────────────────────────────────
 
+/**
+ * Load, auto-save and clear the composer draft for a chat.
+ * Returns `{ loadDraft, clearDraft, isDraftLoaded }`; call `clearDraft` after a send.
+ */
 export default function useDraft({
   talkId,
   state,
@@ -46,6 +55,7 @@ export default function useDraft({
 
   // ── Load draft ──
 
+  // Read the current chat's draft on demand (null if none).
   const loadDraft = useCallback(async (): Promise<DraftState | null> => {
     const id = talkIdRef.current;
     if (!id) return null;
@@ -105,6 +115,7 @@ export default function useDraft({
 
   // ── Clear draft ──
 
+  // Delete the current chat's draft from IndexedDB.
   const clearDraft = useCallback(async () => {
     const id = talkIdRef.current;
     if (!id) return;

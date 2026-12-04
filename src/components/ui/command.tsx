@@ -1,5 +1,6 @@
 "use client"
 
+// shadcn/ui Command palette primitives (cmdk-based) for searchable lists/pickers.
 import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
 import { SearchIcon } from "lucide-react"

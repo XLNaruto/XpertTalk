@@ -21,6 +21,7 @@ export function toSelectedUser(user: PickableUser): SelectedUser {
   };
 }
 
+/** "First Last", or "Unknown" when both names are empty. */
 export function displayName(user: {
   firstName?: string;
   lastName?: string;

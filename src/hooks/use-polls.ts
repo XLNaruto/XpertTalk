@@ -1,3 +1,4 @@
+// Poll voting/closing over the talk socket, with optimistic UI, ack handling and retries.
 import { useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { useMessageCacheStore } from "@/stores/message-cache-store";
@@ -5,10 +6,12 @@ import {
   isPermanentPollCode,
   isSilentPollCode,
   myVotesOf,
+  pollAcceptsVotes,
   type Poll,
 } from "@/lib/polls";
 import logger from "@/lib/logger";
 
+// Shape of `emit` from useTalkSocket — returns false when the socket is offline.
 type Emit = (event: string, data?: any, ack?: (response: any) => void) => boolean;
 
 /** No ack within this window → treat the send as lost and retry. */
@@ -17,17 +20,21 @@ const ACK_TIMEOUT_MS = 10_000;
 const RETRY_BASE_MS = 5_000;
 const MAX_ATTEMPTS = 5;
 
+/** A vote that has been shown optimistically but not yet acked by the server. */
 interface PendingVote {
   /** The complete selection we are trying to land. */
   optionIds: string[];
   /** What to restore if this dies permanently — the selection before we started. */
   revert: string[];
+  /** Retry count and the scheduled retry timer. */
   attempt: number;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
 interface UsePollsOptions {
+  /** Talk socket emit (from useTalkSocket). */
   emit: Emit;
+  /** Open chat — pending votes are dropped when it changes. */
   talkId: string;
 }
 
@@ -40,20 +47,24 @@ interface UsePollsOptions {
  * can land unexpectedly.
  */
 export function usePolls({ emit, talkId }: UsePollsOptions) {
+  // Pending votes keyed by messageId.
   const pendingRef = useRef<Map<string, PendingVote>>(new Map());
   const emitRef = useRef(emit);
   emitRef.current = emit;
 
+  // Shortcut to the message cache reducer.
   const dispatch = useCallback((action: any) => {
     useMessageCacheStore.getState().dispatchMessage(action);
   }, []);
 
+  // Forget one pending vote (and cancel its retry timer).
   const clearPending = useCallback((messageId: string) => {
     const entry = pendingRef.current.get(messageId);
     if (entry?.timer) clearTimeout(entry.timer);
     pendingRef.current.delete(messageId);
   }, []);
 
+  // Forget all pending votes.
   const clearAllPending = useCallback(() => {
     for (const entry of pendingRef.current.values()) {
       if (entry.timer) clearTimeout(entry.timer);
@@ -78,10 +89,19 @@ export function usePolls({ emit, talkId }: UsePollsOptions) {
     [clearPending, dispatch]
   );
 
+  // Re-read the open talk's polls (addressed list) — used after a POLL_CLOSED.
+  const talkIdRef = useRef(talkId);
+  talkIdRef.current = talkId;
+  const rereadPolls = useCallback(() => {
+    const id = talkIdRef.current;
+    if (id) void useMessageCacheStore.getState().refreshPolls(id);
+  }, []);
+
   // Self-scheduling: a retry re-enters through the ref so the callback does not
   // have to reference itself before it is declared.
   const sendVoteRef = useRef<(messageId: string) => void>(() => {});
 
+  // Emit `votePoll` for the pending selection and handle its ack / timeout / retry.
   const sendVote = useCallback(
     (messageId: string) => {
       const entry = pendingRef.current.get(messageId);
@@ -93,6 +113,7 @@ export function usePolls({ emit, talkId }: UsePollsOptions) {
       const sentIds = entry.optionIds;
       let settled = false;
 
+      // Back off and resend, or revert after MAX_ATTEMPTS.
       const scheduleRetry = () => {
         if (settled) return;
         settled = true;
@@ -140,7 +161,7 @@ export function usePolls({ emit, talkId }: UsePollsOptions) {
           return;
         }
 
-        // Exactly five codes are permanent. Everything else — an unrecognised
+        // Only the listed codes are permanent (see PERMANENT_CODES). Everything else — an unrecognised
         // code, a `success:false` with no code, a non-object response — fails
         // OPEN and retries: an unknown failure costs a retry, dropping the vote
         // loses the user's input with no trace.
@@ -148,7 +169,15 @@ export function usePolls({ emit, talkId }: UsePollsOptions) {
           settled = true;
           if (ack.code === "POLL_CLOSED") {
             dispatch({ type: "MARK_POLL_CLOSED", payload: { messageId } });
+            // Our copy may predate the close (a queued / offline vote): re-read
+            // so the bubble shows the FINAL tally, not a stale one.
+            rereadPolls();
+          } else if (ack.code === "POLL_NOT_IN_AUDIENCE") {
+            dispatch({ type: "MARK_POLL_NOT_IN_AUDIENCE", payload: { messageId } });
           }
+          // POLL_NOT_STARTED: the options stay disabled until a `pollUpdated`
+          // says `isStarted`. POLL_ANSWER_REQUIRED: the revert below restores
+          // the previous selection — a mandatory answer can't be removed.
           // The message is already a tombstone — revert, but say nothing.
           revertPending(messageId, isSilentPollCode(ack.code) ? undefined : ack?.message);
           return;
@@ -162,7 +191,7 @@ export function usePolls({ emit, talkId }: UsePollsOptions) {
         scheduleRetry();
       }
     },
-    [clearPending, dispatch, revertPending]
+    [clearPending, dispatch, revertPending, rereadPolls]
   );
   sendVoteRef.current = sendVote;
 
@@ -172,7 +201,7 @@ export function usePolls({ emit, talkId }: UsePollsOptions) {
    */
   const vote = useCallback(
     (messageId: string, poll: Poll, optionIds: string[]) => {
-      if (!messageId || !poll || poll.isClosed) return;
+      if (!messageId || !poll || !pollAcceptsVotes(poll)) return;
 
       const existing = pendingRef.current.get(messageId);
       if (existing?.timer) clearTimeout(existing.timer);

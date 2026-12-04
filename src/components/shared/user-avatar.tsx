@@ -1,3 +1,4 @@
+// App-wide user avatar: photo or initials fallback, with optional online/offline dot.
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 
@@ -9,6 +10,7 @@ interface UserAvatarProps {
   className?: string;
 }
 
+/** Avatar with initials fallback. `online` undefined hides the status dot; true = green, false = orange. */
 export function UserAvatar({
   src,
   name,
@@ -16,6 +18,7 @@ export function UserAvatar({
   online,
   className,
 }: UserAvatarProps) {
+  // Up to two initials from the name, e.g. "John Doe" -> "JD".
   const initials = name
     ? name
         .split(" ")

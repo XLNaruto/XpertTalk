@@ -1,3 +1,4 @@
+// "Group Info" side sheet: edit group name/photo and manage members (add, remove, toggle admin).
 import React, { useCallback, useEffect, useMemo, useRef, useState, startTransition } from "react";
 import {
   Camera,
@@ -36,9 +37,75 @@ interface GroupManagementSheetProps {
   talkName: string;
   talkProfile: string;
   isGroupAdmin: boolean;
-  onGroupUpdated: (data: { talkName?: string; members?: GroupMember[] }) => void;
+  /**
+   * `members` is sent ONLY for an unfiltered ("All") load — the chat uses it
+   * for @mentions and poll audiences, so it must never be a filtered subset.
+   * `memberCount` is always the whole group (genderCounts.ALL).
+   */
+  onGroupUpdated: (data: {
+    talkName?: string;
+    members?: GroupMember[];
+    memberCount?: number;
+  }) => void;
 }
 
+/** Gender filter sent to group/detail. "ALL" = no filter (the field is left out). */
+type GenderFilter = "ALL" | "MALE" | "FEMALE" | "UNKNOWN";
+type GenderCounts = Partial<Record<GenderFilter, number>>;
+
+const GENDER_CHIPS: Array<{ value: GenderFilter; label: string }> = [
+  { value: "ALL", label: "All" },
+  { value: "MALE", label: "Male" },
+  { value: "FEMALE", label: "Female" },
+  { value: "UNKNOWN", label: "Not set" },
+];
+
+/**
+ * All (n) · Male (n) · Female (n) · Not set (n), counts from the server.
+ * A chip with 0 is hidden (except All); the row is hidden when only All has a count.
+ */
+function GenderFilterChips({
+  counts,
+  value,
+  onChange,
+}: {
+  counts: GenderCounts | null;
+  value: GenderFilter;
+  onChange: (next: GenderFilter) => void;
+}) {
+  if (!counts) return null;
+  const visible = GENDER_CHIPS.filter(
+    (chip) => chip.value === "ALL" || (counts[chip.value] ?? 0) > 0
+  );
+  if (visible.length <= 1) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {visible.map((chip) => {
+        const active = value === chip.value;
+        return (
+          <button
+            key={chip.value}
+            type="button"
+            onClick={() => onChange(chip.value)}
+            className={cn(
+              "flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-all",
+              active
+                ? "border-primary/50 bg-primary/10 text-primary"
+                : "border-border/50 bg-card/60 text-muted-foreground hover:bg-card"
+            )}
+          >
+            {chip.label}
+            <span className={cn("tabular-nums", active ? "text-primary/80" : "text-muted-foreground/60")}>
+              ({counts[chip.value] ?? 0})
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** User not yet in the group who can be added (from member/add/list). */
 interface AddableMember {
   chatuserId: string;
   name: string;
@@ -46,6 +113,7 @@ interface AddableMember {
   isGroupAdmin?: boolean;
 }
 
+/** Group settings sheet. Edit controls render only when `isGroupAdmin`; others get a read-only view. */
 export function GroupManagementSheet({
   open,
   onOpenChange,
@@ -68,6 +136,16 @@ export function GroupManagementSheet({
   const [allMembers, setAllMembers] = useState<GroupMember[]>([]);
   const [memberSearch, setMemberSearch] = useState("");
   const [deferredMemberSearch, setDeferredMemberSearch] = useState("");
+
+  // Gender filter — server-side. Reset to "All" on every open.
+  const [genderFilter, setGenderFilter] = useState<GenderFilter>("ALL");
+  const [genderCounts, setGenderCounts] = useState<GenderCounts | null>(null);
+  const [membersLoading, setMembersLoading] = useState(false);
+  // Read by the member-action callbacks, so a reload after an action uses the
+  // chip that is selected NOW.
+  const genderFilterRef = useRef<GenderFilter>("ALL");
+  // Only the latest group/detail request may land.
+  const membersRequestRef = useRef(0);
 
   // Add members — single source of truth
   const [allAddable, setAllAddable] = useState<AddableMember[]>([]);
@@ -98,7 +176,10 @@ export function GroupManagementSheet({
   // Fetch data when opened
   useEffect(() => {
     if (open && talkId) {
-      fetchGroupData(talkId);
+      genderFilterRef.current = "ALL";
+      setGenderFilter("ALL");
+      setGenderCounts(null);
+      fetchGroupData(talkId, "ALL");
       fetchAddableMembers(talkId);
       setMemberSearch("");
       setDeferredMemberSearch("");
@@ -109,22 +190,103 @@ export function GroupManagementSheet({
 
   // ── API calls ──
 
-  const fetchGroupData = async (id: string) => {
-    const response: any = await postData(
-      "chat/talk/group/detail",
-      { id },
-      apiHeader(false, 0)
-    );
-    if (
-      String(response?.status) === "200" &&
-      String(response?.data.status) === "200"
-    ) {
-      const data = response.data.data;
-      setAllMembers(data.members);
-      onGroupUpdated({ members: data.members, talkName: data.name });
+  // Load members (for the selected gender) + name, and push them up to the
+  // parent chat. Never filters in the client — the server applies `gender`
+  // and returns the whole-group counts.
+  const fetchGroupData = async (
+    id: string,
+    gender: GenderFilter = genderFilterRef.current
+  ) => {
+    const requestId = ++membersRequestRef.current;
+    setMembersLoading(true);
+    try {
+      const response: any = await postData(
+        "chat/talk/group/detail",
+        // "All" sends no gender at all — the request is exactly today's.
+        gender === "ALL" ? { id } : { id, gender },
+        apiHeader(false, 0)
+      );
+      // The user tapped another chip meanwhile — this answer is stale.
+      if (requestId !== membersRequestRef.current) return;
+      if (
+        String(response?.status) === "200" &&
+        String(response?.data.status) === "200"
+      ) {
+        const data = response.data.data;
+        const members: GroupMember[] = Array.isArray(data.members) ? data.members : [];
+        const counts: GenderCounts | null =
+          data.genderCounts && typeof data.genderCounts === "object"
+            ? data.genderCounts
+            : null;
+        setAllMembers(members);
+        setGenderCounts(counts);
+        // Whole-group size: genderCounts.ALL, never the filtered length.
+        const memberCount =
+          typeof counts?.ALL === "number"
+            ? counts.ALL
+            : gender === "ALL"
+              ? members.length
+              : undefined;
+        onGroupUpdated(
+          gender === "ALL"
+            ? { members, talkName: data.name, memberCount }
+            : { talkName: data.name, memberCount }
+        );
+      }
+    } finally {
+      if (requestId === membersRequestRef.current) setMembersLoading(false);
     }
   };
 
+  // A chip was tapped — reload with that gender (kept while the sheet is open).
+  const selectGender = (next: GenderFilter) => {
+    if (next === genderFilterRef.current) return;
+    genderFilterRef.current = next;
+    setGenderFilter(next);
+    if (talkId) fetchGroupData(talkId, next);
+  };
+
+  // The whole group's size, whatever the filter.
+  const memberTotal =
+    typeof genderCounts?.ALL === "number" ? genderCounts.ALL : allMembers.length;
+  const memberEmptyText =
+    genderFilter !== "ALL" && allMembers.length === 0
+      ? "No members in this filter"
+      : "No members found";
+
+  // Chips + the list with a loader on the list only.
+  const renderMemberList = (list: GroupMember[], manageable: boolean) => (
+    <>
+      <GenderFilterChips
+        counts={genderCounts}
+        value={genderFilter}
+        onChange={selectGender}
+      />
+      <div className="relative">
+        {membersLoading && (
+          <div className="absolute inset-x-0 top-0 z-10 flex justify-center pt-6">
+            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+          </div>
+        )}
+        <div className={cn("transition-opacity", membersLoading && "pointer-events-none opacity-40")}>
+          {membersLoading && list.length === 0 ? (
+            <div className="h-24" />
+          ) : (
+            <MemberList
+              members={list}
+              isGroupAdmin={manageable}
+              currentUserId={chatuserId}
+              onRemove={manageable ? handleRemoveMember : () => {}}
+              onToggleAdmin={manageable ? handleToggleAdmin : () => {}}
+              emptyText={memberEmptyText}
+            />
+          )}
+        </div>
+      </div>
+    </>
+  );
+
+  // Load users who are not yet in this group (for the Add tab).
   const fetchAddableMembers = async (id: string) => {
     const response: any = await postData(
       "chat/talk/member/add/list",
@@ -215,6 +377,7 @@ export function GroupManagementSheet({
 
   // ── Save profile ──
 
+  // Admin-only: POST new name (and photo if changed) as multipart, then close.
   const handleSaveProfile = async () => {
     if (!groupNameInput.trim()) {
       toast.error("Group name is required");
@@ -336,6 +499,7 @@ export function GroupManagementSheet({
     [talkId]
   );
 
+  // Run whichever action the pending confirmation was opened for.
   const executeConfirm = async () => {
     await confirmState.action();
   };
@@ -375,12 +539,12 @@ export function GroupManagementSheet({
                 <TabsTrigger value="members" className="flex-1 gap-1.5 rounded-md text-xs">
                   <UserPlus className="h-3.5 w-3.5" />
                   Members
-                  {allMembers.length > 0 && (
+                  {memberTotal > 0 && (
                     <Badge
                       variant="secondary"
                       className="ml-1 h-4 min-w-[16px] rounded-full bg-primary/10 px-1 text-[10px] text-primary"
                     >
-                      {allMembers.length}
+                      {memberTotal}
                     </Badge>
                   )}
                 </TabsTrigger>
@@ -453,7 +617,7 @@ export function GroupManagementSheet({
                         {talkName}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {allMembers.length} participants
+                        {memberTotal} participants
                       </p>
                     </div>
                   )}
@@ -483,7 +647,7 @@ export function GroupManagementSheet({
                         Members
                       </span>
                       <span className="text-[10.5px] text-muted-foreground/40">
-                        {allMembers.length}
+                        {memberTotal}
                       </span>
                     </div>
 
@@ -507,13 +671,7 @@ export function GroupManagementSheet({
                       )}
                     </div>
 
-                    <MemberList
-                      members={filteredMembers}
-                      isGroupAdmin={isGroupAdmin}
-                      currentUserId={chatuserId}
-                      onRemove={handleRemoveMember}
-                      onToggleAdmin={handleToggleAdmin}
-                    />
+                    {renderMemberList(filteredMembers, isGroupAdmin)}
                   </div>
                 </div>
               </ScrollArea>
@@ -591,15 +749,9 @@ export function GroupManagementSheet({
                   {!isGroupAdmin && (
                     <div className="space-y-3">
                       <span className="text-[10.5px] font-bold uppercase tracking-widest text-muted-foreground/60">
-                        Members ({allMembers.length})
+                        Members ({memberTotal})
                       </span>
-                      <MemberList
-                        members={allMembers}
-                        isGroupAdmin={false}
-                        currentUserId={chatuserId}
-                        onRemove={() => {}}
-                        onToggleAdmin={() => {}}
-                      />
+                      {renderMemberList(allMembers, false)}
                     </div>
                   )}
                 </div>

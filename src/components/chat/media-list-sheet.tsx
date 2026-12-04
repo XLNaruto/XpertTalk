@@ -1,3 +1,4 @@
+// "Media, docs & links" sheet: every attachment shared in the current chat, by tab.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Image, FileText, Download, Loader2, Play } from "lucide-react";
 import { format } from "date-fns";
@@ -15,6 +16,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
+/** One attachment row as returned by `chat/media/list`. */
 interface MediaItem {
   mediaId: string;
   mediaPath: string;
@@ -51,6 +53,7 @@ const MediaTile = React.memo(function MediaTile({
   const thumb =
     loaded?.url === item.mediaPath ? loaded.thumb : peekThumbnail(item.mediaPath);
 
+  // Generate (or reuse cached) thumbnail for this tile's media.
   useEffect(() => {
     const url = item.mediaPath;
     if (peekThumbnail(url) !== undefined) return;
@@ -185,6 +188,7 @@ interface MediaListSheetProps {
   onMediaClick: (mediaPath: string, mediaType: "image" | "video", allItems: { mediaPath: string; mediaType: string; name?: string; senderChatuserId?: string; messageId?: string; mediaId?: string }[], messageId?: string, mediaId?: string) => void;
 }
 
+/** Side sheet listing a talk's media/docs; fetches fresh each time it opens. */
 export function MediaListSheet({
   open,
   onOpenChange,
@@ -195,6 +199,7 @@ export function MediaListSheet({
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
+  // Load all attachments for the talk from the API.
   const fetchMedia = useCallback(async () => {
     if (!talkId) return;
     setIsLoading(true);
@@ -217,6 +222,7 @@ export function MediaListSheet({
     }
   }, [talkId]);
 
+  // Refetch from scratch whenever the sheet opens (or the talk changes).
   useEffect(() => {
     if (open && talkId) {
       setMediaItems([]);
@@ -224,6 +230,7 @@ export function MediaListSheet({
     }
   }, [open, talkId, fetchMedia]);
 
+  // Download via blob so the file saves instead of navigating; opens a tab on failure.
   const handleDownload = useCallback(async (e: React.MouseEvent, url: string, fileName: string) => {
     e.stopPropagation();
     try {
@@ -242,6 +249,7 @@ export function MediaListSheet({
     }
   }, []);
 
+  // Images/videos: close the sheet, then open the lightbox on the item.
   const handlePreview = useCallback((item: MediaItem) => {
     if (item.mediaType === "IMAGE" || item.mediaType === "VIDEO") {
       onOpenChange(false);

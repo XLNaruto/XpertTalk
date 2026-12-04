@@ -1,6 +1,8 @@
+// Loading placeholder for the message list while a chat's history loads.
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
+/** Fake chat bubbles shown before the first page of messages arrives. */
 export function MessageListSkeleton() {
   // Alternate sent/received to mimic a chat conversation
   const rows = [

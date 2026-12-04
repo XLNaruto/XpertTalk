@@ -1,3 +1,4 @@
+// shadcn/ui Button primitive (Radix Slot + cva variants). Prefer reusing over custom buttons.
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Slot } from "radix-ui"

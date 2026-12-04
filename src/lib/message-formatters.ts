@@ -1,4 +1,6 @@
-import { format, startOfDay, subDays, differenceInDays } from "date-fns";
+// Text and date formatting for chat bubbles, previews and mentions.
+// Output of formatMessage/formatPreview is HTML (escaped first) for dangerouslySetInnerHTML.
+import { format, startOfDay, subDays, differenceInDays, isToday, isYesterday } from "date-fns";
 
 /**
  * Formats message text with HTML escaping, URL linking, and rich text.
@@ -124,3 +126,20 @@ export const unformatMentionsFromMessage = (
   plainMessage = plainMessage.replace(/\*@([^*]+)\*/g, "@$1");
   return plainMessage;
 };
+
+/**
+ * A day plus the bubble clock, in local time: "Today, 03:07 PM" ·
+ * "Yesterday, 03:07 PM" · "30 Sep, 03:07 PM" · "30 Sep 2025, 03:07 PM" (year
+ * only when it isn't this year). Empty string for null or an unparseable
+ * value — never "Invalid Date".
+ */
+export function formatDayTime(value: string | null | undefined): string {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const time = format(d, "hh:mm a");
+  if (isToday(d)) return `Today, ${time}`;
+  if (isYesterday(d)) return `Yesterday, ${time}`;
+  const day = format(d, d.getFullYear() === new Date().getFullYear() ? "d MMM" : "d MMM yyyy");
+  return `${day}, ${time}`;
+}

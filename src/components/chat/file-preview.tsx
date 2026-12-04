@@ -1,3 +1,4 @@
+// Thumbnail strip of files queued in the composer before sending.
 import React, { useEffect, useState } from "react";
 import { X, FileText, Image as ImageIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -8,6 +9,7 @@ import { cn } from "@/lib/utils";
 // type, so match the extension too.
 const HEIC_RE = /\.(heic|heif)$/i;
 
+// True when the browser can paint this image file in an <img>.
 function isRenderableImage(file: File): boolean {
   return (
     file.type !== "image/heic" &&
@@ -24,6 +26,7 @@ interface FilePreviewProps {
   className?: string;
 }
 
+/** Wrapping row of pending attachments, each with a remove (X) button. */
 export const FilePreview = React.memo(function FilePreview({
   files,
   onRemove,
@@ -52,6 +55,7 @@ export const FilePreview = React.memo(function FilePreview({
   );
 });
 
+// One tile: image thumbnail via object URL, or a file icon + name fallback.
 const FilePreviewItem = React.memo(function FilePreviewItem({
   file,
   index,

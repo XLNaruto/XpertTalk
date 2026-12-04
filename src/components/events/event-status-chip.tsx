@@ -1,3 +1,4 @@
+// Small "completed"/"cancelled" pill for events; renders nothing for scheduled ones.
 import type { EventRecord } from "@/lib/events-api";
 import { hasStarted } from "@/lib/event-reminders";
 import { cn } from "@/lib/utils";

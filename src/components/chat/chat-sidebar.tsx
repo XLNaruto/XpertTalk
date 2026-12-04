@@ -1,19 +1,15 @@
+// Left sidebar: navigation rail, search, the chat list (Pinned/Recent) and
+// app-level dialogs (logout, color theme, create group). Owns the contact socket.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppLogo } from "@/components/shared/app-logo";
 import { useNavigate } from "react-router-dom";
 import { useTheme } from "next-themes";
 import {
-  CalendarDays,
   Check,
   CheckCheck,
   ChevronDown,
-  LogOut,
-  Megaphone,
   MessageSquare,
-  Moon,
   Palette,
   Search,
-  Settings,
   Sparkles,
   Users,
   X,
@@ -27,9 +23,22 @@ import { useUserListStore } from "@/stores/user-list-store";
 import { useUIStore } from "@/stores/ui-store";
 import { useEventsStore } from "@/stores/events-store";
 import { useBroadcastStore } from "@/stores/broadcast-store";
+import { useRemindersStore } from "@/stores/reminders-store";
+import { useScheduledStore } from "@/stores/scheduled-store";
+import type { ReminderFrame } from "@/lib/reminders-api";
+import type { ScheduledFrame } from "@/lib/scheduled-api";
+import type {
+  BroadcastListDeletedFrame,
+  BroadcastListUpdatedFrame,
+  BroadcastReadFrame,
+  BroadcastSentFrame,
+} from "@/lib/broadcast-api";
 import { BroadcastSidebarList } from "@/components/broadcast/broadcast-sidebar-list";
 import { useMessageCacheStore } from "@/stores/message-cache-store";
 import { useContactSocket } from "@/hooks/use-socket";
+import { useMandatoryPollsStore } from "@/stores/mandatory-polls-store";
+import { MandatoryPollsBanner } from "@/components/chat/mandatory-polls-banner";
+import useIsMobile from "@/hooks/use-is-mobile";
 import { apiHeader, getData, postData } from "@/lib/api-helper";
 import { decrypt, encryptUrlData, getEncodedCookie } from "@/lib/encryption";
 import { clearCookies } from "@/lib/cookie";
@@ -48,28 +57,17 @@ import {
 import { ChatListItem } from "@/components/chat/chat-list-item";
 import { CreateGroupDialog } from "@/components/group/create-group-dialog";
 import { SidebarSkeleton } from "@/components/chat/sidebar-skeleton";
+import { SidebarRail } from "@/components/chat/sidebar-rail";
 import { UserProfileDialog } from "@/components/modals/user-profile-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { Hint } from "@/components/ui/tooltip";
 
 const userStage = import.meta.env.VITE_APP_USER || "employee"; // kept for admin check in canDelete
-// Broadcast lists are still in development — flip on to show the header
-// button and the "Broadcast" filter again.
-const BROADCAST_ENABLED = false;
-
 // ── Collapsible chat section ────────────────────────────────────────
+/** One collapsible group of chat rows; when collapsed it shows avatar previews and total unread. */
 function ChatSection({
   title,
   items,
@@ -226,6 +224,7 @@ function ChatSection({
 //   { name: "bronze", light: "#92400e", dark: "#d97706" },
 // ];
 
+/** Selectable accent themes; `name` maps to the `accent-<name>` class on <html>. */
 const ACCENT_COLORS = [
   { name: "default", themeName: "Default", light: "#7c6ce7", dark: "#a78bfa" },
   {
@@ -244,11 +243,14 @@ const ACCENT_COLORS = [
   { name: "coral", themeName: "Sunset", light: "#ef6c4a", dark: "#f8917a" },
   { name: "burgundy", themeName: "Velvet", light: "#9f1239", dark: "#e11d48" },
   { name: "bronze", themeName: "Autumn", light: "#92400e", dark: "#d97706" },
+  { name: "wine", themeName: "Burgundy", light: "#7a1f3d", dark: "#8b2246" },
 ];
 
+// CSS class prefix and localStorage key for the chosen accent.
 const ACCENT_CLASS_PREFIX = "accent-";
 const ACCENT_STORAGE_KEY = "xt-accent-color";
 
+/** Saved accent name, or "default" when nothing is stored. */
 function getStoredAccent(): string {
   try {
     return localStorage.getItem(ACCENT_STORAGE_KEY) || "default";
@@ -257,6 +259,7 @@ function getStoredAccent(): string {
   }
 }
 
+/** Swap the accent class on <html> and persist the choice. */
 function applyAccentClass(name: string) {
   const root = document.documentElement;
   root.classList.forEach((cls) => {
@@ -272,9 +275,36 @@ function applyAccentClass(name: string) {
   }
 }
 
+// ── Remembered section/filter ───────────────────────────────────────
+
+/** Sidebar tab; remembered in sessionStorage so it survives a refresh in this tab. */
+type ChatFilter = "all" | "group" | "unread" | "broadcast";
+const CHAT_FILTERS: readonly ChatFilter[] = ["all", "group", "unread", "broadcast"];
+const CHAT_FILTER_KEY = "xt-sidebar-filter";
+
+/** Saved tab, falling back to "all" for missing/unknown values. */
+function readChatFilter(): ChatFilter {
+  try {
+    const v = sessionStorage.getItem(CHAT_FILTER_KEY) as ChatFilter | null;
+    return v && CHAT_FILTERS.includes(v) ? v : "all";
+  } catch {
+    return "all";
+  }
+}
+
+function writeChatFilter(v: ChatFilter) {
+  try {
+    sessionStorage.setItem(CHAT_FILTER_KEY, v);
+  } catch {
+    /* storage unavailable — it just won't survive a refresh */
+  }
+}
+
 // ── Main Sidebar ────────────────────────────────────────────────────
+/** The chat list sidebar; selecting a row opens that chat in ChatArea. */
 export function ChatSidebar() {
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const { currentUser, logout: authLogout } = useAuth();
   const { theme, setTheme } = useTheme();
   const [accentColor, setAccentColor] = useState(getStoredAccent);
@@ -282,6 +312,7 @@ export function ChatSidebar() {
   const WS_URL = useChatStore((s) => s.WS_URL);
   const setActiveChat = useChatStore((s) => s.setActiveChat);
   const talkIdState = useChatStore((s) => s.activeChat.talkId);
+  const receiverIdState = useChatStore((s) => s.activeChat.receiverId);
 
   const userList = useUserListStore((s) => s.userList);
   const setUserList = useUserListStore((s) => s.setUserList);
@@ -309,9 +340,9 @@ export function ChatSidebar() {
     open: boolean;
     talkId: string;
   }>({ open: false, talkId: "" });
-  const [chatFilter, setChatFilter] = useState<"all" | "group" | "unread" | "broadcast">(
-    "all",
-  );
+  // The selected section/filter survives a refresh (this tab only).
+  const [chatFilter, setChatFilter] = useState<ChatFilter>(readChatFilter);
+  useEffect(() => writeChatFilter(chatFilter), [chatFilter]);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const [colorThemeOpen, setColorThemeOpen] = useState(false);
@@ -320,7 +351,6 @@ export function ChatSidebar() {
   const xtoken = getEncodedCookie("token") || "";
   const chatuserId = getEncodedCookie("chatuserId") || "";
   const openEvents = useEventsStore((s) => s.openEvents);
-  const openBroadcasts = useBroadcastStore((s) => s.open);
   const activeListId = useBroadcastStore((s) => s.activeListId);
   const openListChat = useBroadcastStore((s) => s.openListChat);
   // While a broadcast list is open in the main area, no chat row is "active".
@@ -337,12 +367,40 @@ export function ChatSidebar() {
     // the socket was dead are gone, so re-read the list like a refresh.
     onResume: () => {
       getUserList();
+      void useMandatoryPollsStore.getState().fetchPending();
+    },
+    // Mandatory polls: the REST list is the source of truth — reload it on
+    // every connect (a missed `mandatoryPollsChanged` is then harmless).
+    onConnect: () => {
+      void useMandatoryPollsStore.getState().fetchPending();
+    },
+    onMandatoryPollsChanged: (data: any) => {
+      useMandatoryPollsStore.getState().applyPendingCount(data?.pendingCount);
     },
     // Progress of our own PENDING broadcasts — they only move a progress bar.
     onBroadcastProgress: (frame: any) =>
       useBroadcastStore.getState().applyFrame(frame, false),
     onBroadcastComplete: (frame: any) =>
       useBroadcastStore.getState().applyFrame(frame, true),
+    // Keeps every tab/device's lists, history and open screens in step.
+    // The store guards against malformed payloads.
+    onBroadcastSync: (event, data) => {
+      const store = useBroadcastStore.getState();
+      if (event === "broadcastListUpdated") store.applyListUpdated(data as BroadcastListUpdatedFrame);
+      else if (event === "broadcastListDeleted") store.applyListDeleted(data as BroadcastListDeletedFrame);
+      else if (event === "broadcastSent") store.applyBroadcastSent(data as BroadcastSentFrame);
+      else if (event === "broadcastRead") store.applyBroadcastRead(data as BroadcastReadFrame);
+    },
+    // Reminders + scheduled messages — keep this user's devices in step.
+    onUserEvent: (event, data) => {
+      if (event === "messageReminderUpdated") {
+        useRemindersStore.getState().upsert((data as ReminderFrame)?.reminder);
+      } else if (event === "messageReminderDue") {
+        useRemindersStore.getState().announceDue(data as ReminderFrame);
+      } else if (event === "scheduledMessageUpdated") {
+        useScheduledStore.getState().applyFrame(data as ScheduledFrame);
+      }
+    },
     // Another device of THIS user marked a message unread. Nobody else gets
     // this event; a `talkUpdated` with the refreshed count follows it.
     onMessageMarkedUnread: (data: any) => {
@@ -442,6 +500,7 @@ export function ChatSidebar() {
     [setUserList],
   );
 
+  // Drop any pending batch flush on unmount.
   useEffect(
     () => () => {
       if (talkFlushTimerRef.current) clearTimeout(talkFlushTimerRef.current);
@@ -449,6 +508,7 @@ export function ChatSidebar() {
     [],
   );
 
+  // Pinned chats first, then newest activity first within each group.
   const sortChatList = (list: any[]) => {
     const getSortTime = (item: any) =>
       item?.lastMessage?.sendAt
@@ -465,6 +525,7 @@ export function ChatSidebar() {
   };
 
   // ── Profile ──
+  // Logged-in user's profile, shown in the rail's user menu.
   const fetchProfile = async () => {
     const response: any = await getData(
       "auth/profile",
@@ -479,6 +540,7 @@ export function ChatSidebar() {
     }
   };
 
+  // Load the profile once we know who is logged in.
   useEffect(() => {
     if (chatuserId) fetchProfile();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -487,6 +549,7 @@ export function ChatSidebar() {
   // ── Initial user list fetch ──
   useEffect(() => {
     getUserList();
+    void useMandatoryPollsStore.getState().fetchPending();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -509,6 +572,7 @@ export function ChatSidebar() {
   const soloIdsRef = useRef<any[]>(soloChatuserIds);
   soloIdsRef.current = soloChatuserIds;
 
+  // Fetch presence now and every 30s; restarts only when the id set changes.
   useEffect(() => {
     if (soloIdsRef.current.length === 0) return;
 
@@ -542,6 +606,7 @@ export function ChatSidebar() {
   }, [soloIdsKey, applyPresence]);
 
   // ── Search ──
+  // Server search over chats and people (including ones with no chat yet).
   const getSearchUserList = async (search: string = "") => {
     const response: any = await postData(
       "chat/talk/search",
@@ -557,10 +622,12 @@ export function ChatSidebar() {
     }
   };
 
+  // Re-run the search when the term or the open chat changes.
   useEffect(() => {
     getSearchUserList(searchInput);
   }, [searchInput, talkIdState]);
 
+  // Arrow keys move the highlight through results; Enter opens the highlighted one.
   const handleSearchKeyDown = (e: React.KeyboardEvent) => {
     if (!isSearch || searchResults.length === 0) return;
     if (e.key === "ArrowDown") {
@@ -584,6 +651,7 @@ export function ChatSidebar() {
     }
   };
 
+  // Keep the keyboard-highlighted result visible.
   const scrollSearchItemIntoView = (index: number) => {
     const container = searchListRef.current;
     if (!container) return;
@@ -591,6 +659,7 @@ export function ChatSidebar() {
     items[index]?.scrollIntoView({ block: "nearest" });
   };
 
+  // Leave search mode and reset its state.
   const closeSearch = () => {
     setIsSearch(false);
     setSearchHighlightIndex(-1);
@@ -598,6 +667,7 @@ export function ChatSidebar() {
     setSearchResults([]);
   };
 
+  // ChatArea raises this flag once a new conversation has started — close search.
   useEffect(() => {
     if (closeSearchOnMsg) {
       closeSearch();
@@ -607,6 +677,7 @@ export function ChatSidebar() {
   }, [closeSearchOnMsg]);
 
   // ── Drafts ──
+  // Load saved drafts from IndexedDB (decrypted) so rows can show "Draft: …".
   useEffect(() => {
     const fetchDrafts = async () => {
       try {
@@ -632,6 +703,7 @@ export function ChatSidebar() {
   }, [talkIdState, userList]);
 
   // ── Pin/Unpin ──
+  // Toggle a chat's pin, then refresh whichever list is on screen.
   const handlePin = async (talkId: string, isPinned: boolean) => {
     const response: any = await postData(
       "chat/talk/pin",
@@ -651,6 +723,7 @@ export function ChatSidebar() {
   };
 
   // ── Delete group ──
+  // Runs after the confirm dialog; refreshes the list and moves off the group if it was open.
   const handleDeleteConfirm = async () => {
     const response: any = await postData(
       "chat/talk/delete/group",
@@ -662,14 +735,32 @@ export function ChatSidebar() {
       String(response?.data.status) === "200"
     ) {
       toast.success("Group deleted");
+      const deletedTalkId = confirmDelete.talkId;
+      const wasOpen = deletedTalkId === activeTalkIdRef.current;
       if (isSearchRef.current) {
         getSearchUserList(searchInput);
       } else {
-        getUserList();
+        await getUserList();
+      }
+      // The deleted group was the open chat — don't leave it on screen. On
+      // desktop fall through to the first remaining chat; on mobile go back
+      // to the list.
+      if (wasOpen) {
+        const next = useUserListStore
+          .getState()
+          .userList.find((u: any) => u.talkId && u.talkId !== deletedTalkId);
+        if (next && !isMobile) {
+          handleSelect(next);
+        } else {
+          useBroadcastStore.getState().closeListChat();
+          useChatStore.getState().clearActiveChat();
+          navigate("/chats/");
+        }
       }
     }
   };
 
+  // Row "Delete" only opens the confirmation dialog.
   const handleDelete = useCallback(
     (talkId: string) => setConfirmDelete({ open: true, talkId }),
     [],
@@ -740,11 +831,17 @@ export function ChatSidebar() {
   );
 
   // ── Select chat ──
+  // Open a chat: make it active in the store and encode it into the URL.
   const handleSelect = useCallback(
     (data: any) => {
-      setIsSearch(false);
-      setSearchInput("");
-      setSearchResults([]);
+      // An existing chat closes the search. A new connection keeps it open
+      // until "Start Conversation" succeeds (chat-area sets closeSearchOnMsg),
+      // so the user can still pick someone else from the same results.
+      if (data.talkId) {
+        setIsSearch(false);
+        setSearchInput("");
+        setSearchResults([]);
+      }
       // A chat takes the main area back from any open broadcast list.
       useBroadcastStore.getState().closeListChat();
 
@@ -759,6 +856,7 @@ export function ChatSidebar() {
         talkProfile: data.talkProfile || "",
         isActive: data.isActive || false,
         isGroupAdmin: data.isGroupAdmin || false,
+        isSelfChat: !!data.isSelfChat,
       });
       navigate(
         `/chats/?data=${encryptUrlData({
@@ -779,6 +877,7 @@ export function ChatSidebar() {
 
   // ── Logout ──
   const [logoutOpen, setLogoutOpen] = useState(false);
+  // Unregister this device's push token, clear auth, then hard-redirect to login.
   const handleLogout = async () => {
     try {
       const { messaging } = await import("@/lib/firebase");
@@ -816,6 +915,7 @@ export function ChatSidebar() {
   };
 
   // ── Computed lists ──
+  // Apply the All/Group/Unread tab, then split into Pinned and Recent.
   const filteredList = useMemo(() => {
     if (chatFilter === "group")
       return userList.filter((u: any) => u.talkType === "GROUP");
@@ -858,68 +958,65 @@ export function ChatSidebar() {
     ? `${profileData.firstName} ${profileData.lastName || ""}`
     : currentUser?.first_name || "";
 
+  const isBroadcast = chatFilter === "broadcast";
+  const unreadChats = userList.filter((u: any) => u.unreadCount > 0).length;
+  // Current accent colour for the rail's theme swatch.
+  const accentSwatch = (() => {
+    const c = ACCENT_COLORS.find((x) => x.name === accentColor);
+    return theme === "dark" ? c?.dark : c?.light;
+  })();
+
+  // The app's navigation rail — sections, quick actions, and the user menu.
+  const rail = (
+    <SidebarRail
+      section={isBroadcast ? "broadcast" : "chats"}
+      unreadChats={unreadChats}
+      onChats={() => {
+        // Switching sections drops any open search — its results belong to the old one.
+        if (isSearch) closeSearch();
+        if (isBroadcast) setChatFilter("all");
+      }}
+      onBroadcast={() => {
+        if (isSearch) closeSearch();
+        setChatFilter("broadcast");
+      }}
+      onMeetings={openEvents}
+      onScheduled={() => useScheduledStore.getState().open()}
+      onReminders={() => useRemindersStore.getState().open()}
+      onNewGroup={() => setCreateGroupOpen(true)}
+      profileName={profileName}
+      profileSubtitle={currentUser?.email || profileData?.designation || "Online"}
+      profileAvatar={profileData?.profileUrl || profileData?.profile}
+      isDark={theme === "dark"}
+      onDarkChange={(dark) => setTheme(dark ? "dark" : "light")}
+      accentSwatch={accentSwatch}
+      onColorTheme={() => setColorThemeOpen(true)}
+      onLogout={() => setLogoutOpen(true)}
+    />
+  );
+
   // Show skeleton while initial load
   if (isUserListLoading && userList.length === 0) {
-    return <SidebarSkeleton />;
+    return (
+      <div className="flex h-full w-full overflow-hidden">
+        {rail}
+        <div className="min-w-0 flex-1">
+          <SidebarSkeleton />
+        </div>
+      </div>
+    );
   }
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden border-r border-border/50 bg-sidebar-background">
-      {/* ── Top: Logo + actions ── */}
-      <div className="flex items-center justify-between px-5 py-4">
-        <div className="flex items-center gap-2.5">
-          <AppLogo />
-          <span className="text-[15px] font-bold tracking-tight text-foreground">
-            XpertTalk
-          </span>
-        </div>
-        <div className="flex items-center gap-1">
-        <Hint label="Events">
-          <Button
-            aria-label="Events"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 rounded-lg text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-            onClick={openEvents}
-          >
-            <CalendarDays className="h-[18px] w-[18px]" />
-          </Button>
-        </Hint>
-        {BROADCAST_ENABLED && (
-          <Hint label="Broadcast lists">
-            <Button
-              aria-label="Broadcast lists"
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 rounded-lg text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-              onClick={openBroadcasts}
-            >
-              <Megaphone className="h-[18px] w-[18px]" />
-            </Button>
-          </Hint>
-        )}
-        <Hint label="New group">
-          <Button
-            aria-label="New group"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 rounded-lg text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-            onClick={() => setCreateGroupOpen(true)}
-          >
-            <svg
-              fill="currentColor"
-              width="24"
-              height="24"
-              viewBox="0 -64 640 640"
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              <path d="M96 224c35.3 0 64-28.7 64-64s-28.7-64-64-64-64 28.7-64 64 28.7 64 64 64zm448 0c35.3 0 64-28.7 64-64s-28.7-64-64-64-64 28.7-64 64 28.7 64 64 64zm32 32h-64c-17.6 0-33.5 7.1-45.1 18.6 40.3 22.1 68.9 62 75.1 109.4h66c17.7 0 32-14.3 32-32v-32c0-35.3-28.7-64-64-64zm-256 0c61.9 0 112-50.1 112-112S381.9 32 320 32 208 82.1 208 144s50.1 112 112 112zm76.8 32h-8.3c-20.8 10-43.9 16-68.5 16s-47.6-6-68.5-16h-8.3C179.6 288 128 339.6 128 403.2V432c0 26.5 21.5 48 48 48h288c26.5 0 48-21.5 48-48v-28.8c0-63.6-51.6-115.2-115.2-115.2zm-223.7-13.4C161.5 263.1 145.6 256 128 256H64c-35.3 0-64 28.7-64 64v32c0 17.7 14.3 32 32 32h65.9c6.3-47.4 34.9-87.3 75.2-109.4z" />
-            </svg>
-          </Button>
-        </Hint>
-        </div>
+    <div className="flex h-full w-full overflow-hidden">
+    {rail}
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden border-r border-border/50 bg-sidebar-background">
+      {/* ── Top: section title ── */}
+      <div className="flex h-[60px] shrink-0 items-center px-5">
+        <h1 className="text-[18px] font-bold tracking-tight text-foreground">
+          {isBroadcast ? "Broadcasts" : "Chats"}
+        </h1>
       </div>
-
       {/* ── Search ── */}
       <div className="px-4 pb-3">
         <div className="relative">
@@ -951,12 +1048,11 @@ export function ChatSidebar() {
       </div>
 
       {/* ── Filter tabs ── */}
-      {!isSearch && (
-        <div className="flex gap-2 px-4 pb-2.5">
-          {(BROADCAST_ENABLED
-            ? (["all", "group", "unread", "broadcast"] as const)
-            : (["all", "group", "unread"] as const)
-          ).map((filter) => {
+      {!isSearch && !isBroadcast && (
+        // All three chips fit on one row — no scrolling, no wrapping. If the
+        // sidebar is narrower still, a chip's label truncates instead.
+        <div className="flex min-w-0 gap-1.5 px-4 pb-2.5">
+          {(["all", "group", "unread"] as const).map((filter) => {
             const isActive = chatFilter === filter;
             const unreadCount = filter === "unread"
               ? userList.filter((u: any) => u.unreadCount > 0).length
@@ -966,18 +1062,17 @@ export function ChatSidebar() {
                 key={filter}
                 onClick={() => setChatFilter(filter)}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold capitalize transition-all",
+                  "flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold capitalize transition-all",
                   isActive
                     ? "border-primary/50 bg-primary/10 text-primary"
                     : "border-border/50 bg-card/60 text-muted-foreground hover:bg-card",
                 )}
               >
-                {filter === "broadcast" && <Megaphone className="h-3 w-3" />}
-                {filter}
+                <span className="truncate">{filter}</span>
                 {filter === "unread" && unreadCount > 0 && (
                   <span
                     className={cn(
-                      "flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold",
+                      "flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[9px] font-bold",
                       isActive
                         ? "bg-primary text-primary-foreground"
                         : "bg-muted-foreground/20 text-muted-foreground",
@@ -991,6 +1086,9 @@ export function ChatSidebar() {
           })}
         </div>
       )}
+
+      {/* ── Mandatory polls owed ── */}
+      {!isSearch && <MandatoryPollsBanner />}
 
       {/* ── Chat sections ── */}
       <ScrollArea className="min-h-0 flex-1">
@@ -1009,7 +1107,14 @@ export function ChatSidebar() {
                 >
                   <ChatListItem
                     data={data}
-                    isActive={!!data.talkId && data.talkId === highlightTalkId}
+                    isActive={
+                      data.talkId
+                        ? data.talkId === highlightTalkId
+                        : // The not-yet-started person whose Start screen is open.
+                          !highlightTalkId &&
+                          !!data.receiverId &&
+                          String(data.receiverId) === String(receiverIdState)
+                    }
                     chatuserId={chatuserId}
                     onSelect={handleSelect}
                     onPin={handlePin}
@@ -1132,103 +1237,6 @@ export function ChatSidebar() {
           </div>
         )}
       </ScrollArea>
-
-      {/* ── Bottom: User bar with Settings dropdown ── */}
-      <div className="border-t border-border/50 px-4 py-3">
-        <div className="flex items-center gap-3">
-          <UserAvatar
-            src={profileData?.profileUrl || profileData?.profile}
-            name={profileName}
-            size="default"
-            online
-          />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold leading-tight text-foreground">
-              {profileName}
-            </p>
-            <p className="truncate text-[11px] text-muted-foreground">
-              {currentUser?.email || profileData?.designation || "Online"}
-            </p>
-          </div>
-
-          {/* Settings dropdown */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Hint label="Settings">
-                <Button
-                  aria-label="Settings"
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 rounded-lg text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-                >
-                  <Settings className="h-4 w-4" />
-                </Button>
-              </Hint>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              side="top"
-              sideOffset={8}
-              className="w-52 rounded-xl border-border/50 p-1.5"
-            >
-              {/* Dark Mode toggle row */}
-              <div
-                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors hover:bg-accent"
-                onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              >
-                <Moon className="h-4 w-4 text-primary" />
-                <span className="flex-1 font-medium">Dark Mode</span>
-                <Switch
-                  checked={theme === "dark"}
-                  onCheckedChange={(checked) =>
-                    setTheme(checked ? "dark" : "light")
-                  }
-                  className="scale-[0.8]"
-                />
-              </div>
-              {/* Accent color selector */}
-              <div
-                className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 cursor-pointer transition-colors hover:bg-accent"
-                onClick={() => setColorThemeOpen(true)}
-              >
-                <Palette className="h-4 w-4 shrink-0 text-primary" />
-                <span className="text-sm font-medium">Color Theme</span>
-                <div className="ml-auto flex items-center gap-1.5">
-                  {/* <span className="text-xs capitalize text-muted-foreground">
-                    {accentColor}
-                  </span> */}
-                  <span
-                    className="h-4 w-4 rounded-full ring-2 ring-background"
-                    style={{
-                      backgroundColor:
-                        theme === "dark"
-                          ? ACCENT_COLORS.find((c) => c.name === accentColor)
-                              ?.dark
-                          : ACCENT_COLORS.find((c) => c.name === accentColor)
-                              ?.light,
-                    }}
-                  />
-                </div>
-              </div>
-              {/* <DropdownMenuItem
-                onClick={() => setProfileDialogOpen(true)}
-                className="gap-2.5 rounded-lg px-2.5 py-2 text-sm"
-              >
-                <Camera className="h-4 w-4" />
-                Change Photo
-              </DropdownMenuItem> */}
-              <DropdownMenuSeparator className="my-1" />
-              <DropdownMenuItem
-                onClick={() => setLogoutOpen(true)}
-                className="gap-2.5 rounded-lg px-2.5 py-2 text-sm"
-              >
-                <LogOut className="h-4 w-4 text-primary" />
-                Logout
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
 
       {/* Logout confirmation */}
       <ConfirmDialog
@@ -1391,6 +1399,7 @@ export function ChatSidebar() {
           </Button>
         </DialogContent>
       </Dialog>
+    </div>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+// Dialog for muting a chat's notifications for a chosen duration.
 import React, { useState } from "react";
 import { BellOff } from "lucide-react";
 import { Button } from "@/components/ui/button";

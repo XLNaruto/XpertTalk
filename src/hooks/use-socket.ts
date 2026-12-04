@@ -1,3 +1,4 @@
+// Socket.IO hooks: `/talk` (one open chat's live events) and `/contact` (user-wide events).
 import { useEffect, useRef, useState, useCallback } from "react";
 import { io, type Socket } from "socket.io-client";
 import logger from "@/lib/logger";
@@ -6,10 +7,13 @@ import { useResume } from "@/hooks/use-resume";
 // ── Talk socket hook ────────────────────────────────────────
 
 interface UseTalkSocketOptions {
+  // Connection identity — changing any of baseUrl/talkId/token opens a new socket.
   baseUrl: string;
   talkId: string | null;
+  /** Only used to decide whether to poll presence (PRIVATE chats). */
   talkType?: string | null;
   token: string | null;
+  // Server → client event callbacks (one per socket event of the same name).
   onNewMessage?: (data: any) => void;
   onMessageEdited?: (data: any) => void;
   onMessageDeleted?: (data: any) => void;
@@ -21,14 +25,22 @@ interface UseTalkSocketOptions {
   // `pollVoted` and no `pollClosed`; every change comes through here, and the
   // payload is always the complete tally.
   onPollUpdated?: (data: any) => void;
+  // `{ pendingCount }` — the user's FULL count of unanswered mandatory polls.
+  // Sent on `/contact` too; the count is absolute, so a double is harmless.
+  onMandatoryPollsChanged?: (data: any) => void;
   onUserTyping?: (data: any) => void;
   onUserStopTyping?: (data: any) => void;
   // Fired when the backend finishes converting an upload (e.g. HEIC → PNG)
   // and the message's media path changes.
   onMediaConverted?: (data: any) => void;
+  /** Called on every connect; `isReconnect` is true after a drop (time to catch up). */
   onConnect?: (isReconnect: boolean) => void;
 }
 
+/**
+ * Connect to the `/talk` socket for the open chat and route its events to callbacks.
+ * Returns `{ emit, isConnected }`; used by the chat area.
+ */
 export function useTalkSocket({
   baseUrl,
   talkId,
@@ -42,6 +54,7 @@ export function useTalkSocket({
   onReactionToggled,
   onPinToggled,
   onPollUpdated,
+  onMandatoryPollsChanged,
   onUserTyping,
   onUserStopTyping,
   onMediaConverted,
@@ -49,6 +62,7 @@ export function useTalkSocket({
 }: UseTalkSocketOptions) {
   const socketRef = useRef<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
+  // Set after the first connect so later connects are reported as reconnects.
   const hadConnectedRef = useRef(false);
 
   // Keep latest callbacks in refs to avoid stale closures
@@ -68,6 +82,8 @@ export function useTalkSocket({
   onPinToggledRef.current = onPinToggled;
   const onPollUpdatedRef = useRef(onPollUpdated);
   onPollUpdatedRef.current = onPollUpdated;
+  const onMandatoryPollsChangedRef = useRef(onMandatoryPollsChanged);
+  onMandatoryPollsChangedRef.current = onMandatoryPollsChanged;
   const onUserTypingRef = useRef(onUserTyping);
   onUserTypingRef.current = onUserTyping;
   const onUserStopTypingRef = useRef(onUserStopTyping);
@@ -127,6 +143,9 @@ export function useTalkSocket({
     socket.on("reactionToggled", (data) => onReactionToggledRef.current?.(data));
     socket.on("pinToggled", (data) => onPinToggledRef.current?.(data));
     socket.on("pollUpdated", (data) => onPollUpdatedRef.current?.(data));
+    socket.on("mandatoryPollsChanged", (data) =>
+      onMandatoryPollsChangedRef.current?.(data)
+    );
     socket.on("userTyping", (data) => onUserTypingRef.current?.(data));
     socket.on("userStopTyping", (data) => onUserStopTypingRef.current?.(data));
     socket.on("mediaConverted", (data) => onMediaConvertedRef.current?.(data));
@@ -183,7 +202,9 @@ export function useTalkSocket({
 interface UseContactSocketOptions {
   baseUrl: string;
   token: string | null;
+  /** A talk's last message / unread count changed — update the sidebar row. */
   onTalkUpdated?: (data: any) => void;
+  /** Someone went online/offline. */
   onPresenceChanged?: (data: any) => void;
   // Multi-device sync for "mark as unread" — emitted only to this user's own
   // room, never to other participants. A `talkUpdated` follows it.
@@ -192,11 +213,54 @@ interface UseContactSocketOptions {
   // that answered PENDING. Advisory — the final state comes from REST.
   onBroadcastProgress?: (data: any) => void;
   onBroadcastComplete?: (data: any) => void;
+  // Broadcast-list sync, addressed to this user's own tabs/devices (including
+  // the one that made the change): broadcastListUpdated, broadcastListDeleted,
+  // broadcastSent, broadcastRead. Advisory — screens still re-fetch on open.
+  onBroadcastSync?: (event: BroadcastSyncEventName, data: unknown) => void;
+  // Reminder + scheduled-message sync, to this user only. They also arrive on
+  // `/talk`; we listen here only, so each lands once.
+  onUserEvent?: (event: UserEventName, data: unknown) => void;
   // Fired after a long background stretch, once the socket has been told to
   // reconnect — `talkUpdated` events sent meanwhile are gone, so re-read.
   onResume?: () => void;
+  /** `{ pendingCount }` — full count of the user's unanswered mandatory polls. */
+  onMandatoryPollsChanged?: (data: any) => void;
+  /** Every connect; `isReconnect` is true after a drop (events were missed). */
+  onConnect?: (isReconnect: boolean) => void;
 }
 
+/** Broadcast-list sync events forwarded to `onBroadcastSync`. */
+export const BROADCAST_SYNC_EVENTS = [
+  "broadcastListUpdated",
+  "broadcastListDeleted",
+  "broadcastSent",
+  "broadcastRead",
+] as const;
+export type BroadcastSyncEventName = (typeof BROADCAST_SYNC_EVENTS)[number];
+
+/** Reminder and scheduled-message events forwarded to `onUserEvent`. */
+export const USER_EVENTS = [
+  "messageReminderUpdated",
+  "messageReminderDue",
+  "scheduledMessageUpdated",
+] as const;
+export type UserEventName = (typeof USER_EVENTS)[number];
+
+/**
+ * The live `/contact` socket, for features that emit on it from outside the
+ * sidebar. Receive-only for broadcasts — it never acks `sendBroadcast`.
+ * `null` until connected / after logout.
+ */
+let contactSocket: Socket | null = null;
+/** Read the live `/contact` socket (see above). */
+export function getContactSocket(): Socket | null {
+  return contactSocket;
+}
+
+/**
+ * Keep the user-wide `/contact` socket open (sidebar list, presence, broadcasts,
+ * reminders, scheduled messages). Mount once, in the chat sidebar.
+ */
 export function useContactSocket({
   baseUrl,
   token,
@@ -205,10 +269,15 @@ export function useContactSocket({
   onMessageMarkedUnread,
   onBroadcastProgress,
   onBroadcastComplete,
+  onBroadcastSync,
+  onUserEvent,
   onResume,
+  onMandatoryPollsChanged,
+  onConnect,
 }: UseContactSocketOptions) {
   const socketRef = useRef<Socket | null>(null);
 
+  // Keep latest callbacks in refs so the socket effect never re-runs for them.
   const onTalkUpdatedRef = useRef(onTalkUpdated);
   onTalkUpdatedRef.current = onTalkUpdated;
   const onPresenceChangedRef = useRef(onPresenceChanged);
@@ -219,9 +288,18 @@ export function useContactSocket({
   onBroadcastProgressRef.current = onBroadcastProgress;
   const onBroadcastCompleteRef = useRef(onBroadcastComplete);
   onBroadcastCompleteRef.current = onBroadcastComplete;
+  const onBroadcastSyncRef = useRef(onBroadcastSync);
+  onBroadcastSyncRef.current = onBroadcastSync;
+  const onUserEventRef = useRef(onUserEvent);
+  onUserEventRef.current = onUserEvent;
   const onResumeRef = useRef(onResume);
   onResumeRef.current = onResume;
+  const onMandatoryPollsChangedRef = useRef(onMandatoryPollsChanged);
+  onMandatoryPollsChangedRef.current = onMandatoryPollsChanged;
+  const onConnectRef = useRef(onConnect);
+  onConnectRef.current = onConnect;
 
+  // Back from a long background stretch: force a fresh connection, then let the caller re-read.
   useResume(() => {
     const socket = socketRef.current;
     if (!socket) return;
@@ -230,6 +308,7 @@ export function useContactSocket({
     onResumeRef.current?.();
   });
 
+  // Socket lifecycle — reconnects only when baseUrl or token changes.
   useEffect(() => {
     if (!baseUrl || !token) return;
 
@@ -244,9 +323,14 @@ export function useContactSocket({
     });
 
     socketRef.current = socket;
+    contactSocket = socket;
 
+    let hadConnected = false;
     socket.on("connect", () => {
       logger.debug("Contact socket connected");
+      const isReconnect = hadConnected;
+      hadConnected = true;
+      onConnectRef.current?.(isReconnect);
     });
 
     socket.on("disconnect", (reason) => {
@@ -257,6 +341,7 @@ export function useContactSocket({
       logger.error("Contact socket error:", error.message);
     });
 
+    // Listen events
     socket.on("talkUpdated", (data) => onTalkUpdatedRef.current?.(data));
     socket.on("presenceChanged", (data) => onPresenceChangedRef.current?.(data));
     socket.on("messageMarkedUnread", (data) =>
@@ -264,7 +349,17 @@ export function useContactSocket({
     );
     socket.on("broadcastProgress", (data) => onBroadcastProgressRef.current?.(data));
     socket.on("broadcastComplete", (data) => onBroadcastCompleteRef.current?.(data));
+    for (const event of BROADCAST_SYNC_EVENTS) {
+      socket.on(event, (data) => onBroadcastSyncRef.current?.(event, data));
+    }
+    for (const event of USER_EVENTS) {
+      socket.on(event, (data) => onUserEventRef.current?.(event, data));
+    }
+    socket.on("mandatoryPollsChanged", (data) =>
+      onMandatoryPollsChangedRef.current?.(data)
+    );
 
+    // Keep-alive ping every 20s.
     const pingInterval = setInterval(() => {
       if (socket.connected) socket.emit("ping", {});
     }, 20000);
@@ -274,6 +369,7 @@ export function useContactSocket({
       socket.removeAllListeners();
       socket.disconnect();
       socketRef.current = null;
+      if (contactSocket === socket) contactSocket = null;
     };
   }, [baseUrl, token]);
 }

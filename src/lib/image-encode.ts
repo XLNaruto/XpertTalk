@@ -18,6 +18,7 @@ export async function encodeBitmapToBlob(
     return await oc.convertToBlob({ type, quality });
   }
 
+  // Fallback: encode on the main thread with a DOM canvas.
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;

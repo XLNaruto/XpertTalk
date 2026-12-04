@@ -1,3 +1,4 @@
+// Custom (not shadcn) popover calendar date picker with min/max bounds; used by event forms.
 import { useMemo, useState } from "react";
 import {
   addDays,
@@ -21,10 +22,12 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
+// Weeks start on Monday (matches weekStartsOn: 1 below).
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 /** Six rows keeps the popover height stable as the user pages through months. */
 const GRID_DAYS = 42;
 
+/** Controlled props: parent owns the selected date. */
 interface DatePickerProps {
   value: Date | null;
   onChange: (date: Date) => void;
@@ -39,6 +42,7 @@ interface DatePickerProps {
   className?: string;
 }
 
+/** Input-style trigger that opens a month grid; shows dd/MM/yyyy and closes on pick. */
 export function DatePicker({
   value,
   onChange,
@@ -51,6 +55,7 @@ export function DatePicker({
   className,
 }: DatePickerProps) {
   const [open, setOpen] = useState(false);
+  // `cursor` is the month currently displayed (independent of the selected value).
   const [cursor, setCursor] = useState(() =>
     startOfMonth(value || minDate || new Date())
   );
@@ -59,6 +64,7 @@ export function DatePicker({
   const min = minDate ? startOfDay(minDate) : null;
   const max = maxDate ? startOfDay(maxDate) : null;
 
+  // 42 dates starting from the Monday on/before the 1st of the displayed month.
   const days = useMemo(() => {
     const first = startOfWeek(startOfMonth(cursor), { weekStartsOn: 1 });
     return Array.from({ length: GRID_DAYS }, (_, i) => addDays(first, i));
@@ -67,6 +73,7 @@ export function DatePicker({
   const isDisabled = (day: Date) =>
     (!!min && day < min) || (!!max && day > max);
 
+  // Commit a day (ignored if out of range) and close the popover.
   const pick = (day: Date) => {
     if (isDisabled(day)) return;
     onChange(day);
@@ -111,6 +118,7 @@ export function DatePicker({
       </PopoverTrigger>
 
       <PopoverContent align="start" className="w-auto p-3">
+        {/* Year/month navigation header */}
         <div className="mb-2 flex items-center justify-between gap-1">
           <NavButton
             label="Previous year"
@@ -141,6 +149,7 @@ export function DatePicker({
           </NavButton>
         </div>
 
+        {/* Weekday labels + 6-week day grid */}
         <div className="grid grid-cols-7 gap-0.5">
           {WEEKDAYS.map((day) => (
             <div
@@ -184,6 +193,7 @@ export function DatePicker({
   );
 }
 
+// Small icon button for the prev/next month/year controls.
 function NavButton({
   label,
   onClick,

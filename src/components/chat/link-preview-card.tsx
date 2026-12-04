@@ -1,3 +1,4 @@
+// Unfurled URL preview card (title, image, site) for messages and the composer.
 import React, { useState } from "react";
 import { Link2, Play } from "lucide-react";
 import {

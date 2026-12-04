@@ -1,3 +1,4 @@
+// shadcn/ui Tabs primitives (Radix-based) with cva list variants.
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Tabs as TabsPrimitive } from "radix-ui"

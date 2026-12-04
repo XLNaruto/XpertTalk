@@ -9,6 +9,7 @@
 // `messageType` to decide whether a message has text — `messageType` only says
 // how to render the bubble.
 
+/** One attachment in a message's album, normalised (mediaType upper-cased). */
 export interface MediaItem {
   mediaId: string;
   mediaPath: string;
@@ -100,6 +101,7 @@ export function getMediaCount(message: any): number {
   return 0;
 }
 
+// Labels for one attachment vs. a count of them, keyed by mediaType.
 const SINGULAR: Record<string, string> = {
   IMAGE: "Photo",
   VIDEO: "Video",

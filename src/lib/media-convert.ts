@@ -3,6 +3,7 @@
 // message still points at the original .heic/.heif file, which no browser
 // except Safari can paint — so we show a loader in its place instead.
 
+// Matches .heic/.heif at the end of a path, ignoring any query string or hash.
 const HEIC_PATH_RE = /\.(heic|heif)(\?|#|$)/i;
 
 /** True while a message's media is still the un-converted HEIC/HEIF original. */

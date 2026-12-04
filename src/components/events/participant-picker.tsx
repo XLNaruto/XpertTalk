@@ -1,3 +1,4 @@
+// Searchable multi-select of users for event invites, with removable chips for current picks.
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, Search, X } from "lucide-react";
 
@@ -24,6 +25,7 @@ interface ParticipantPickerProps {
   className?: string;
 }
 
+/** Controlled picker: parent owns `value`; locked users show as checked but can't be toggled. */
 export function ParticipantPicker({
   value,
   onChange,
@@ -69,6 +71,7 @@ export function ParticipantPicker({
     );
   }, [users, search]);
 
+  // Add/remove a user from the selection (no-op for locked users).
   const toggle = (user: PickableUser) => {
     const id = String(user.chatuserId);
     if (lockedSet.has(id)) return;

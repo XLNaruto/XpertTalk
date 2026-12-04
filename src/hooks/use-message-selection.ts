@@ -1,13 +1,21 @@
+// Multi-select mode for chat messages (bulk forward / delete).
 import { useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
 
+// Most messages that can be selected at once.
 const MAX_SELECTION = 20;
 
 interface UseMessageSelectionOptions {
+  /** Open chat — selection resets when it changes. */
   talkId: string;
+  /** Current user's id, used to check which selected messages can be deleted. */
   chatuserId: string;
 }
 
+/**
+ * Selection state plus toggle/enter/cancel helpers, and `canDeleteSelected` /
+ * `canForwardSelected` flags for the selection toolbar.
+ */
 export default function useMessageSelection({
   talkId,
   chatuserId,
@@ -21,6 +29,7 @@ export default function useMessageSelection({
     setSelectedMessages([]);
   }, [talkId]);
 
+  // Add or remove one message (capped at MAX_SELECTION).
   const toggleSelection = useCallback((messageObj: any) => {
     setSelectedMessages((prev) => {
       const exists = prev.find(
@@ -39,6 +48,7 @@ export default function useMessageSelection({
     });
   }, []);
 
+  // Toggle a group (e.g. an album): deselect all if all are selected, else add the rest.
   const toggleSelectionMultiple = useCallback((messageObjs: any[]) => {
     setSelectedMessages((prev) => {
       const ids = new Set(messageObjs.map((m: any) => m.messageId));
@@ -59,6 +69,7 @@ export default function useMessageSelection({
     });
   }, []);
 
+  // Start selection mode with one message (or several) already selected.
   const enterSelectionMode = useCallback((messageObj: any) => {
     setIsSelectionMode(true);
     setSelectedMessages([messageObj]);
@@ -72,6 +83,7 @@ export default function useMessageSelection({
     }
   }, []);
 
+  // Leave selection mode and clear the selection.
   const cancelSelection = useCallback(() => {
     setIsSelectionMode(false);
     setSelectedMessages([]);

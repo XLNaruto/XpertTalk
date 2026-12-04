@@ -1,3 +1,4 @@
+// Detects the app coming back after a long time in the background (to reconnect / refetch).
 import { useEffect, useRef } from "react";
 
 // How long the app must have been hidden before coming back counts as a
@@ -14,6 +15,7 @@ export function useResume(onResume: () => void, afterMs = RESUME_REFRESH_AFTER_M
   const onResumeRef = useRef(onResume);
   onResumeRef.current = onResume;
 
+  // Track how long the page was hidden; also fire on bfcache restore.
   useEffect(() => {
     let hiddenAt: number | null = document.hidden ? Date.now() : null;
 

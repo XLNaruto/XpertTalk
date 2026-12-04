@@ -21,30 +21,39 @@ import {
 } from "@/lib/events-api";
 
 interface EventsStore {
+  /** All events visible to the user, sorted by `eventTime`. */
   events: EventRecord[];
   isLoading: boolean;
   /** Set only for retryable transport faults — rejections are shown inline. */
   transportError: string | null;
+  /** True after the first list fetch (success or failure) — drives empty vs. loading UI. */
   hasLoadedOnce: boolean;
 
   /** The events surface itself. */
   isOpen: boolean;
   /** The event whose details are open, if any. */
   activeEventId: string | null;
+  /** Freshly fetched record for `activeEventId`, plus its fetch status. */
   detail: EventRecord | null;
   detailLoading: boolean;
   detailError: string | null;
 
+  /** Open the events panel and refresh the list. */
   openEvents: () => void;
+  /** Close the panel and clear any open detail. */
   closeEvents: () => void;
   /** Open the surface on one event — used by list rows and by push taps. */
   openEventDetail: (id: string) => void;
+  /** Go back from detail to the list. */
   closeDetail: () => void;
 
+  /** Refetch the full event list. */
   refreshList: () => Promise<void>;
   /** Always re-fetches: a reminder can be hours old and the event may have moved. */
   loadDetail: (id: string) => Promise<ApiResult<EventRecord>>;
 
+  // Write actions: call the API, merge the result into the list/detail, then refresh.
+  // They return the ApiResult so forms can show inline errors.
   create: (input: CreateEventInput) => Promise<ApiResult<EventRecord>>;
   update: (input: UpdateEventInput) => Promise<ApiResult<EventRecord>>;
   cancel: (id: string, clientEventId?: string) => Promise<ApiResult<EventRecord>>;
@@ -56,6 +65,7 @@ interface EventsStore {
   ) => Promise<ApiResult<EventRecord>>;
 }
 
+/** Global store for the events panel (list, detail view and CRUD actions). */
 export const useEventsStore = create<EventsStore>((set, get) => ({
   events: [],
   isLoading: false,

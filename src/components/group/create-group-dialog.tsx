@@ -1,3 +1,4 @@
+// "Create Group" side sheet: group photo, name, and member selection, then POST to create the group.
 import React, { useCallback, useEffect, useMemo, useRef, useState, startTransition } from "react";
 import { Camera, Loader2, Search, X } from "lucide-react";
 import { toast } from "sonner";
@@ -30,6 +31,7 @@ interface CreateGroupDialogProps {
   }) => void;
 }
 
+/** Selectable user from chat/talk/users. */
 interface UserItem {
   chatuserId: string;
   firstName: string;
@@ -71,6 +73,7 @@ const UserRow = React.memo(function UserRow({
   );
 });
 
+/** Sheet for creating a group; calls onGroupCreated with the new talk so the parent can open it. */
 export function CreateGroupDialog({
   open,
   onOpenChange,
@@ -105,6 +108,7 @@ export function CreateGroupDialog({
     }
   }, [open]);
 
+  // Load users that can be added to a new group.
   const fetchUsers = async () => {
     const response: any = await getData(
       "chat/talk/users",

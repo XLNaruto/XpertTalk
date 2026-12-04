@@ -1,3 +1,4 @@
+// Card-style rows for the broadcast sheet: list rows, history rows and the in-progress send card.
 import { Eye, Megaphone, Send, Users, X } from "lucide-react";
 
 import {
@@ -7,6 +8,7 @@ import {
   type BroadcastListSummary,
   type HistoryRow,
   formatBroadcastTime,
+  listTitle,
   pluralPeople,
 } from "@/lib/broadcast-api";
 import type { TrackedSend } from "@/stores/broadcast-store";
@@ -18,11 +20,13 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Hint } from "@/components/ui/tooltip";
 
+/** Shared clickable-card styling for list and history rows. */
 const ROW =
   "w-full cursor-pointer rounded-xl border border-border bg-popover p-3 text-left shadow-xs transition-all hover:border-primary/40 hover:shadow-md";
 
 // ── A list on the lists screen ──────────────────────────────────────
 
+/** A broadcast list with its last send's preview/outcome and a quick "compose" button. */
 export function BroadcastListRow({
   list,
   onOpen,
@@ -34,6 +38,7 @@ export function BroadcastListRow({
 }) {
   const last = list.lastBroadcast;
   const preview = last ? broadcastPreview(last) : "";
+  const title = listTitle(list);
 
   return (
     <div
@@ -55,7 +60,7 @@ export function BroadcastListRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
-            {list.name}
+            {title}
           </span>
           {last && (
             <span className="shrink-0 text-[11px] text-muted-foreground">
@@ -83,14 +88,14 @@ export function BroadcastListRow({
       </div>
 
       <Hint
-        label={list.memberCount === 0 ? "Add people first" : `Broadcast to ${list.name}`}
+        label={list.memberCount === 0 ? "Add people first" : `Broadcast to ${title}`}
         className="shrink-0"
       >
         <Button
           variant="ghost"
           size="icon-sm"
           className="shrink-0 text-muted-foreground hover:bg-primary/10 hover:text-primary"
-          aria-label={`Broadcast to ${list.name}`}
+          aria-label={`Broadcast to ${title}`}
           disabled={list.memberCount === 0}
           onClick={(e) => {
             e.stopPropagation();
@@ -106,6 +111,7 @@ export function BroadcastListRow({
 
 // ── One broadcast in history ────────────────────────────────────────
 
+/** One past broadcast: list name, preview, delivered/read counts; click opens its report. */
 export function BroadcastHistoryRow({
   row,
   onOpen,
@@ -189,6 +195,7 @@ export function BroadcastHistoryRow({
 
 // ── A send in progress (PENDING) ────────────────────────────────────
 
+/** Live progress card for a send being tracked; dismissable once it finishes. */
 export function TrackedSendCard({
   send,
   onOpen,

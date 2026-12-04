@@ -1,3 +1,5 @@
+// Messages for the open chat plus a small LRU cache of recently opened chats.
+// All message mutations (socket events, sends, edits) go through `dispatchMessage`.
 import { create } from 'zustand';
 import { format, subDays, isAfter } from 'date-fns';
 import { apiHeader, getData } from '@/lib/api-helper';
@@ -9,29 +11,39 @@ import {
   type Poll,
 } from '@/lib/polls';
 
+// Cache limits: how many chats to keep, and how many latest messages per chat.
 const MAX_CACHED_CHATS = 10;
 const MAX_CACHED_MESSAGES = 100;
 // No staleness threshold — always background sync on switch
 
+/** Snapshot of one chat kept in the cache so reopening it is instant. */
 interface CachedChat {
   messages: any[];
+  /** Virtuoso `firstItemIndex` — keeps the scroll anchor stable when older pages are prepended. */
   firstItemIndex: number;
   hasMoreOlder: boolean;
   hasMoreNewer: boolean;
+  /** Used for LRU eviction. */
   lastAccessedAt: number;
   lastMessageTime: string; // created timestamp of last message — used for sync
 }
 
 interface MessageCacheStore {
+  /** Per-talk snapshots, keyed by talkId (max MAX_CACHED_CHATS). */
   cache: Record<string, CachedChat>;
+  /** Talk whose messages are in `messages`; async fetches check it to drop stale results. */
   activeTalkId: string;
 
   // Current active chat state (derived from cache or fresh fetch)
+  /** Raw messages, oldest first. */
   messages: any[];
+  /** `messages` with date separator rows ({ type: 'status' }) inserted — what the list renders. */
   formattedMessages: any[];
   firstItemIndex: number;
   isLoading: boolean;
+  /** True once the first message fetch for this chat has answered; message-list waits on it. */
   isMsgApiCall: boolean;
+  /** Whether more pages exist above / below what is loaded. */
   hasMoreOlder: boolean;
   hasMoreNewer: boolean;
   // Bumped on every MARK_UNREAD so the message list can drop the local
@@ -39,6 +51,7 @@ interface MessageCacheStore {
   // and stop the message being re-read later.
   unreadMarkToken: number;
   // Actions
+  /** Open a talk: show cached messages instantly (if any), then sync with the server. */
   switchChat: (talkId: string) => Promise<void>;
   /**
    * Bring the open talk in line with the server the way a page refresh would
@@ -46,18 +59,24 @@ interface MessageCacheStore {
    * `catchUpNewer` also fetches every row newer than the last one held.
    */
   resyncChat: (talkId: string, catchUpNewer?: boolean) => Promise<void>;
+  /** Fetch a page: initial (no direction), 'older' (scroll up) or 'newer' (catch up). */
   getMessagesList: (
     talkId: string,
     fromMessageId?: string,
     direction?: string,
     limit?: number | string
   ) => Promise<void>;
+  /** Reducer-style update of the open chat's messages (and its cache entry). */
   dispatchMessage: (action: MessageAction) => void;
+  /** Re-read poll tallies for the open talk (after a socket reconnect). */
   refreshPolls: (talkId: string) => Promise<void>;
+  /** Drop one talk from the cache (and reset view state if it is open). */
   clearChat: (talkId: string) => void;
+  /** Wipe everything, e.g. on logout. */
   clearAll: () => void;
 }
 
+/** All mutations `dispatchMessage` accepts — socket handlers and UI build these. */
 type MessageAction =
   | { type: 'SET_MESSAGES'; payload: any[] }
   | { type: 'PREPEND_MESSAGES'; payload: any[] }
@@ -65,7 +84,9 @@ type MessageAction =
   | { type: 'ADD_MESSAGE'; payload: any }
   | { type: 'EDIT_MESSAGE'; payload: { messageId: string; messageText: string } }
   | { type: 'DELETE_MESSAGE'; payload: string }
-  | { type: 'UPDATE_READ_STATUS'; payload: { messageId: string } }
+  // `readByAll` + `readerChatuserId`: a recipient read up to `messageId` and that
+  // completes the receipt (private chat), so the sender's ticks turn blue live.
+  | { type: 'UPDATE_READ_STATUS'; payload: { messageId: string; readByAll?: boolean; readerChatuserId?: string } }
   | { type: 'MARK_UNREAD'; payload: { messageId: string } }
   | { type: 'TOGGLE_REACTION'; payload: { messageId: string; chatuserId: string; userName: string; userProfile?: string; reaction: string } }
   | { type: 'TOGGLE_PIN'; payload: { messageId: string; isPinned: boolean } }
@@ -75,8 +96,11 @@ type MessageAction =
   // broadcast is not addressed.
   | { type: 'APPLY_POLL'; payload: { messageId: string; poll: Poll; addressed?: boolean } }
   | { type: 'SET_POLL_SELECTION'; payload: { messageId: string; optionIds: string[] } }
-  | { type: 'MARK_POLL_CLOSED'; payload: { messageId: string } };
+  | { type: 'MARK_POLL_CLOSED'; payload: { messageId: string } }
+  // Local correction after POLL_NOT_IN_AUDIENCE — show the poll read-only.
+  | { type: 'MARK_POLL_NOT_IN_AUDIENCE'; payload: { messageId: string } };
 
+// Starting Virtuoso index; large so prepends can count down without going negative.
 const START_INDEX = 1_000_000;
 // userStage removed — endpoints now use common prefix
 
@@ -89,6 +113,7 @@ function isAdminDeleted(m: any): boolean {
 
 // ── Pure helpers ──────────────────────────────────────────────
 
+// Insert "Today" / "Yesterday" / weekday / full-date separator rows between messages.
 function formatMessagesWithDates(messages: any[]): any[] {
   const source = messages.filter((m) => !isAdminDeleted(m));
   if (!source.length) return [];
@@ -116,6 +141,7 @@ function formatMessagesWithDates(messages: any[]): any[] {
   return result;
 }
 
+// How many rendered rows (messages + date separators) a prepend adds — used to shift firstItemIndex.
 function countFormattedPrependItems(newMsgs: any[], existingMsgs: any[]): number {
   // Match the filtering done in formatMessagesWithDates so the Virtuoso scroll
   // anchor stays aligned when an older page contains admin-deleted messages.
@@ -137,6 +163,7 @@ function countFormattedPrependItems(newMsgs: any[], existingMsgs: any[]): number
   return count;
 }
 
+// Pure reducer: returns a new messages array for one MessageAction.
 function applyMessageAction(messages: any[], action: MessageAction): any[] {
   switch (action.type) {
     case 'SET_MESSAGES': return action.payload;
@@ -171,8 +198,15 @@ function applyMessageAction(messages: any[], action: MessageAction): any[] {
     case 'UPDATE_READ_STATUS': {
       const targetIdx = messages.findIndex(m => m.messageId === action.payload.messageId);
       if (targetIdx < 0) return messages;
-      return messages.map((m, i) =>
-        i <= targetIdx ? { ...m, unread: 0, isReadByAll: m.isReadByAll == '1' } : m);
+      const { readByAll, readerChatuserId } = action.payload;
+      return messages.map((m, i) => {
+        if (i > targetIdx) return m;
+        const readNow =
+          readByAll &&
+          readerChatuserId != null &&
+          String(m.senderChatuserId) !== String(readerChatuserId);
+        return { ...m, unread: 0, isReadByAll: readNow || m.isReadByAll == '1' };
+      });
     }
     case 'TOGGLE_REACTION': {
       const { messageId, chatuserId, userName, userProfile, reaction } = action.payload;
@@ -260,8 +294,18 @@ function applyMessageAction(messages: any[], action: MessageAction): any[] {
       const idx = messages.findIndex(m => m.messageId === action.payload.messageId);
       if (idx < 0 || !messages[idx].poll) return messages;
       if (messages[idx].poll.isClosed) return messages;
+      // A closed poll is owed by nobody.
       return messages.map((m, i) =>
-        i === idx ? { ...m, poll: { ...m.poll, isClosed: true } } : m);
+        i === idx ? { ...m, poll: { ...m.poll, isClosed: true, answerRequired: false } } : m);
+    }
+    case 'MARK_POLL_NOT_IN_AUDIENCE': {
+      const idx = messages.findIndex(m => m.messageId === action.payload.messageId);
+      if (idx < 0 || !messages[idx].poll) return messages;
+      if (messages[idx].poll.inAudience === false) return messages;
+      return messages.map((m, i) =>
+        i === idx
+          ? { ...m, poll: { ...m.poll, inAudience: false, answerRequired: false } }
+          : m);
     }
     default: return messages;
   }
@@ -347,6 +391,7 @@ export function waitForOlderFetch(): Promise<void> {
 
 // ── Store ─────────────────────────────────────────────────────
 
+/** Global message store for the open chat; components read `formattedMessages`. */
 export const useMessageCacheStore = create<MessageCacheStore>((set, get) => ({
   cache: {},
   activeTalkId: '',

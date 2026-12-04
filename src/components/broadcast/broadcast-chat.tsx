@@ -1,3 +1,4 @@
+// Main-area "chat" view of a broadcast list: past broadcasts as sent bubbles plus a composer to send.
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -30,6 +31,9 @@ import {
   deleteBroadcastList,
   fetchBroadcastHistory,
   fetchBroadcastListDetail,
+  historyRowFromSend,
+  listTitle,
+  mergeHistoryRow,
   MAX_ATTACHMENTS,
   MESSAGE_TEXT_MAX,
   mintClientBroadcastId,
@@ -46,7 +50,11 @@ import { parseServerDate } from "@/lib/event-reminders";
 import { formatMessage } from "@/lib/message-formatters";
 import { attachmentType, validateAttachment } from "@/hooks/use-file-upload";
 import useIsMobile from "@/hooks/use-is-mobile";
-import { useBroadcastStore, type TrackedSend } from "@/stores/broadcast-store";
+import {
+  subscribeBroadcastSync,
+  useBroadcastStore,
+  type TrackedSend,
+} from "@/stores/broadcast-store";
 import {
   BroadcastListDialog,
   type ListDialogMode,
@@ -64,12 +72,16 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Hint } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useBroadcastTalkSocket } from "@/hooks/use-broadcast-socket";
 
+/** Broadcasts fetched per history page. */
 const HISTORY_PAGE = 30;
 
+// Module-level counter for stable React keys on local attachments.
 let attachmentSeq = 0;
 const newAttachmentKey = () => `att_${++attachmentSeq}`;
 
+/** A file in the composer: uploaded immediately, sent by `mediaId` once done. */
 interface Attachment {
   key: string;
   file: File;
@@ -88,10 +100,17 @@ interface Attachment {
 export function BroadcastChat() {
   const listId = useBroadcastStore((s) => s.activeListId);
   if (!listId) return null;
+  return <BroadcastChatWithSocket listId={listId} />;
+}
+
+/** Holds the `/talk` socket sends go out on, across list switches. */
+function BroadcastChatWithSocket({ listId }: { listId: string }) {
+  useBroadcastTalkSocket();
   // Remount per list so history, composer and the clientBroadcastId reset.
   return <BroadcastChatView key={listId} broadcastlistId={listId} />;
 }
 
+/** Header, history timeline and composer for one list. */
 function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
   const isMobile = useIsMobile();
   const closeListChat = useBroadcastStore((s) => s.closeListChat);
@@ -99,14 +118,16 @@ function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
   const patchList = useBroadcastStore((s) => s.patchList);
   const refreshLists = useBroadcastStore((s) => s.refreshLists);
   const openReport = useBroadcastStore((s) => s.openReport);
-  const historyVersion = useBroadcastStore((s) => s.historyVersion);
   const tracked = useBroadcastStore((s) => s.tracked);
   const summary = useBroadcastStore((s) =>
     s.lists.find((l) => l.broadcastlistId === broadcastlistId)
   );
 
   const [members, setMembers] = useState<BroadcastMember[]>([]);
-  const [detailName, setDetailName] = useState("");
+  const [detailNames, setDetailNames] = useState<{
+    name: string | null;
+    displayName: string;
+  } | null>(null);
   const [detailCount, setDetailCount] = useState<number | null>(null);
   const [rows, setRows] = useState<HistoryRow[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -117,13 +138,17 @@ function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Scroll bookkeeping: follow new sends when at bottom; restore offset after loading older pages.
   const stickToBottom = useRef(true);
   const restoreFrom = useRef<number | null>(null);
 
-  const name = summary?.name || detailName || "Broadcast list";
+  /** The title, always. `savedName` ("" when unnamed) only prefills rename. */
+  const name = listTitle(summary ?? detailNames);
+  const savedName = (summary ? summary.name : detailNames?.name) || "";
   const memberCount = summary?.memberCount ?? detailCount ?? 0;
   const maxMembers = summary?.maxMembers ?? 256;
 
+  // List no longer exists (404): tell the user and drop it from the store.
   const gone = useCallback(
     (message: string) => {
       toast.error(message);
@@ -137,10 +162,11 @@ function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
     const result = await fetchBroadcastListDetail(broadcastlistId, "", 256, 0);
     if (result.ok) {
       setMembers(result.data.members);
-      setDetailName(result.data.name);
+      setDetailNames({ name: result.data.name, displayName: result.data.displayName });
       setDetailCount(result.data.memberCount);
       patchList(broadcastlistId, {
         name: result.data.name,
+        displayName: result.data.displayName,
         memberCount: result.data.memberCount,
       });
     } else if (result.kind === "rejected" && result.status === 404) {
@@ -148,6 +174,7 @@ function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
     }
   }, [broadcastlistId, patchList, gone]);
 
+  // Load members once per list.
   useEffect(() => {
     loadMembers();
   }, [loadMembers]);
@@ -174,10 +201,40 @@ function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
     setHasMore(result.data.pagination.hasMore);
   }, [broadcastlistId]);
 
+  // Load the newest history page once per list.
   useEffect(() => {
     loadLatest();
-  }, [loadLatest, historyVersion]);
+  }, [loadLatest]);
 
+  // Live sync from every tab/device: membership changes, sends made
+  // elsewhere, and read receipts. Advisory — the fetches above stay the truth.
+  useEffect(
+    () =>
+      subscribeBroadcastSync((e) => {
+        if (e.type === "listUpdated") {
+          if (e.frame.broadcastlistId === broadcastlistId) loadMembers();
+          return;
+        }
+        if (e.type === "sent") {
+          const row = e.frame.broadcast;
+          if ((e.frame.broadcastlistId || row.broadcastlistId) !== broadcastlistId) return;
+          // Our own send (via afterSend) or one from another tab/device.
+          setRows((prev) => mergeHistoryRow(prev, row));
+          return;
+        }
+        if (e.type === "read") {
+          if (e.frame.broadcastlistId && e.frame.broadcastlistId !== broadcastlistId) return;
+          setRows((prev) =>
+            prev.map((r) =>
+              r.broadcastId === e.frame.broadcastId ? { ...r, readCount: e.frame.readCount } : r
+            )
+          );
+        }
+      }),
+    [broadcastlistId, loadMembers]
+  );
+
+  // Append the next older page; remembers scrollHeight so the view doesn't jump.
   const loadOlder = async () => {
     if (loadingOlder || !hasMore) return;
     setLoadingOlder(true);
@@ -213,6 +270,7 @@ function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
     }
   }, [rows]);
 
+  // Track "at bottom" and auto-load older broadcasts near the top.
   const onScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
@@ -228,12 +286,14 @@ function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
     });
   };
 
+  // Open the broadcast sheet directly on this list's manage screen.
   const openManage = () =>
     useBroadcastStore.setState({
       isOpen: true,
       stack: [{ kind: "list", broadcastlistId }],
     });
 
+  // Delete the list; a 404 counts as success (already gone).
   const doDelete = async () => {
     const result = await deleteBroadcastList(broadcastlistId);
     if (!result.ok && !(result.kind === "rejected" && result.status === 404)) {
@@ -306,11 +366,11 @@ function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuItem
                 disabled={memberCount >= maxMembers}
-                onClick={() => setDialog({ kind: "add", broadcastlistId, name })}
+                onClick={() => setDialog({ kind: "add", broadcastlistId, title: name })}
               >
                 <UserPlus className="h-4 w-4" /> Add people
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setDialog({ kind: "rename", broadcastlistId, name })}>
+              <DropdownMenuItem onClick={() => setDialog({ kind: "rename", broadcastlistId, name: savedName })}>
                 <Pencil className="h-4 w-4" /> Rename
               </DropdownMenuItem>
               <DropdownMenuItem onClick={openManage}>
@@ -342,7 +402,7 @@ function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
             !loading && (
               <IntroCard
                 memberCount={memberCount}
-                onAdd={() => setDialog({ kind: "add", broadcastlistId, name })}
+                onAdd={() => setDialog({ kind: "add", broadcastlistId, title: name })}
               />
             )
           )}
@@ -383,7 +443,7 @@ function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
         broadcastlistId={broadcastlistId}
         listName={name}
         memberCount={memberCount}
-        onAddPeople={() => setDialog({ kind: "add", broadcastlistId, name })}
+        onAddPeople={() => setDialog({ kind: "add", broadcastlistId, title: name })}
         onSent={scrollToBottom}
         onGone={gone}
       />
@@ -410,6 +470,7 @@ function BroadcastChatView({ broadcastlistId }: { broadcastlistId: string }) {
 
 // ── Pieces ──────────────────────────────────────────────────────────
 
+/** Privacy note at the top of the history (plus "Add recipients" when empty). */
 function IntroCard({
   memberCount,
   onAdd,
@@ -441,11 +502,13 @@ function IntroCard({
   );
 }
 
+/** yyyy-MM-dd key used to decide where day separators go. */
 function dayKey(iso: string) {
   const d = parseServerDate(iso);
   return d ? format(d, "yyyy-MM-dd") : "";
 }
 
+/** "Today" / "Yesterday" / date pill between days, like the normal chat. */
 function DaySeparator({ iso }: { iso: string }) {
   const d = parseServerDate(iso);
   if (!d) return null;
@@ -466,6 +529,7 @@ function DaySeparator({ iso }: { iso: string }) {
   );
 }
 
+/** Bubble timestamp (hh:mm AM/PM). */
 function timeOf(iso: string) {
   const d = parseServerDate(iso);
   return d ? format(d, "hh:mm a") : "";
@@ -569,6 +633,7 @@ function BroadcastBubble({
   );
 }
 
+/** Bubble media: up to 4 images/videos in a grid (+N overlay), then document links. */
 function MediaBlock({ items }: { items: BroadcastMediaItem[] }) {
   const sorted = [...items].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   const visual = sorted.filter((m) => m.mediaType === "IMAGE" || m.mediaType === "VIDEO");
@@ -638,6 +703,10 @@ function MediaBlock({ items }: { items: BroadcastMediaItem[] }) {
 
 // ── Composer ────────────────────────────────────────────────────────
 
+/**
+ * Text + attachments composer. Sends are idempotent via `clientBroadcastId`,
+ * so an unconfirmed (network-error) send can be retried safely.
+ */
 function BroadcastChatComposer({
   broadcastlistId,
   listName,
@@ -668,10 +737,12 @@ function BroadcastChatComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Mirror attachments in a ref so the unmount cleanup sees the latest list.
   const attachmentsRef = useRef(attachments);
   useEffect(() => {
     attachmentsRef.current = attachments;
   }, [attachments]);
+  // On unmount, free image preview object URLs.
   useEffect(
     () => () => {
       attachmentsRef.current.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
@@ -695,8 +766,10 @@ function BroadcastChatComposer({
   const noMembers = memberCount === 0;
   const hasContent = trimmed.length > 0 || ready.length > 0;
   const canSend = !sending && !uploading && !noMembers && hasContent;
+  // While locked the draft can't change, so a retry resends exactly the same message.
   const locked = sending || unconfirmed;
 
+  // Reset the composer after a successful send and mint a fresh id for the next message.
   const clear = () => {
     attachments.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
     setAttachments([]);
@@ -723,6 +796,7 @@ function BroadcastChatComposer({
 
   // ── Attachments ──
 
+  // Upload one attachment (also used for retry) and record its mediaId or error.
   const upload = async (a: Attachment) => {
     setAttachments((prev) =>
       prev.map((x) => (x.key === a.key ? { ...x, status: "uploading", error: undefined } : x))
@@ -739,6 +813,7 @@ function BroadcastChatComposer({
     );
   };
 
+  // From picker, paste or drop: enforce MAX_ATTACHMENTS, validate, then start uploads.
   const addFiles = (files: File[]) => {
     if (locked || noMembers || files.length === 0) return;
     const room = MAX_ATTACHMENTS - attachments.length;
@@ -780,6 +855,8 @@ function BroadcastChatComposer({
 
   // ── Send ──
 
+  // Outcomes: ok (clear + track/notify), transport error (keep id, offer retry),
+  // 404 (list gone), FAILED (new id, keep draft).
   const send = async () => {
     if (!canSend) return;
     if (text.length > MESSAGE_TEXT_MAX) {
@@ -810,7 +887,7 @@ function BroadcastChatComposer({
           action: { label: "Details", onClick: () => openReport(data.broadcastId) },
         });
       }
-      afterSend();
+      afterSend(historyRowFromSend(data));
       requestAnimationFrame(() => textareaRef.current?.focus());
       return;
     }
@@ -831,7 +908,7 @@ function BroadcastChatComposer({
     if (result.data?.broadcastId) {
       const failedId = result.data.broadcastId;
       setClientBroadcastId(mintClientBroadcastId());
-      afterSend();
+      afterSend(historyRowFromSend(result.data));
       onSent();
       toast.error("Couldn't send to anyone", {
         description: "Your message is still in the box.",
@@ -864,6 +941,7 @@ function BroadcastChatComposer({
         addFiles(Array.from(e.dataTransfer.files || []));
       }}
     >
+      {/* Unconfirmed-send banner with safe retry */}
       {unconfirmed && (
         <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -1005,6 +1083,7 @@ function BroadcastChatComposer({
   );
 }
 
+/** Composer thumbnail with uploading spinner, retry-on-error and remove button. */
 function AttachmentTile({
   a,
   locked,

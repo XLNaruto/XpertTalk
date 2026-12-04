@@ -1,5 +1,6 @@
 "use client"
 
+// shadcn/ui AlertDialog primitive (Radix-based). Use for destructive confirms; see shared/confirm-dialog.
 import * as React from "react"
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui"
 

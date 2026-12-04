@@ -12,6 +12,7 @@ export type ThumbnailKind = "image" | "video";
 
 /** Shortest side of a generated thumbnail, in px (≈2× a grid tile). */
 const THUMB_SIZE = 256;
+// Max thumbnails generated in parallel; extra requests wait in `pending`.
 const MAX_CONCURRENT = 4;
 const VIDEO_TIMEOUT_MS = 10_000;
 /** Oldest entries are revoked past this; ~20 KB each. */
@@ -20,6 +21,7 @@ const MAX_CACHED = 1000;
 /** url → object URL, or null when generation failed (caller falls back). */
 const cache = new Map<string, string | null>();
 
+// One queued thumbnail; several tiles showing the same URL share one job.
 interface Job {
   url: string;
   kind: ThumbnailKind;
@@ -29,6 +31,7 @@ interface Job {
 const pending = new Map<string, Job>();
 let running = 0;
 
+// Store a result and evict the oldest entries (Map keeps insertion order).
 function remember(url: string, thumb: string | null) {
   cache.set(url, thumb);
   while (cache.size > MAX_CACHED) {
@@ -38,6 +41,7 @@ function remember(url: string, thumb: string | null) {
   }
 }
 
+// Shrink so the shortest side is THUMB_SIZE; never upscale.
 function scaledSize(width: number, height: number) {
   const scale = Math.min(1, THUMB_SIZE / Math.min(width, height));
   return {
@@ -46,6 +50,7 @@ function scaledSize(width: number, height: number) {
   };
 }
 
+// Load a video off-screen and grab one early frame as a bitmap (times out after 10s).
 function captureVideoFrame(url: string): Promise<ImageBitmap> {
   return new Promise((resolve, reject) => {
     const video = document.createElement("video");
@@ -76,6 +81,7 @@ function captureVideoFrame(url: string): Promise<ImageBitmap> {
   });
 }
 
+// Produce a small WebP object URL for an image or video URL.
 async function generate(url: string, kind: ThumbnailKind): Promise<string> {
   let bitmap: ImageBitmap;
   if (kind === "video") {
@@ -95,6 +101,7 @@ async function generate(url: string, kind: ThumbnailKind): Promise<string> {
   }
 }
 
+// Start queued jobs until the concurrency limit is reached; re-runs as each finishes.
 function pump() {
   while (running < MAX_CONCURRENT && pending.size > 0) {
     // Newest request first: after a fast scroll, the tiles now on screen were

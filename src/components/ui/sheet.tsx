@@ -1,8 +1,10 @@
+// shadcn/ui Sheet (side drawer) built on Radix Dialog. Customized: clicks on toasts don't close it.
 import * as React from "react"
 import { XIcon } from "lucide-react"
 import { Dialog as SheetPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { ignoreToastInteractions } from "@/lib/toast-guard"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
@@ -47,6 +49,7 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
@@ -70,6 +73,8 @@ function SheetContent({
           className
         )}
         {...props}
+        // Custom: treat clicks on a Sonner toast as "inside" so Undo/Retry don't dismiss the sheet.
+        onInteractOutside={ignoreToastInteractions(onInteractOutside)}
       >
         {children}
         {showCloseButton && (

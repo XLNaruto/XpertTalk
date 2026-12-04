@@ -1,3 +1,5 @@
+// A single chat message row: avatar, bubble (text/media/poll/tombstone),
+// reactions, pin badge, and the right-click context menu with its dialogs.
 import React, { useState } from "react";
 import {
   Reply,
@@ -19,6 +21,8 @@ import {
   MailOpen,
   Users,
   Lock,
+  Info,
+  ClipboardList,
 } from "lucide-react";
 import {
   ContextMenu,
@@ -38,6 +42,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Hint } from "@/components/ui/tooltip";
 import { UserAvatar } from "@/components/shared/user-avatar";
+import { RemindMeSubmenu } from "@/components/reminders/remind-me";
 import { formatMessage, formatPreview } from "@/lib/message-formatters";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -65,7 +70,13 @@ import { downloadMedia, downloadMediaItems } from "@/lib/download-media";
 import logger from "@/lib/logger";
 import PollBubble from "@/components/chat/poll-bubble";
 import { PollVotersDialog } from "@/components/chat/poll-voters-dialog";
-import { pollShowsResults, type Poll } from "@/lib/polls";
+import { MandatoryPollReportDialog } from "@/components/chat/mandatory-poll-report-dialog";
+import {
+  isAdminBuild,
+  pollIsEffectivelyClosed,
+  pollShowsResults,
+  type Poll,
+} from "@/lib/polls";
 
 // ── Sender name color palette (vibrant, gamified) ──
 
@@ -100,6 +111,7 @@ function isEmojiOnly(text: string): boolean {
 
 // ── Props ──
 
+/** Props for one message row. Action handlers come from ChatArea via MessageList. */
 interface MessageBubbleProps {
   message: any;
   isSender: boolean;
@@ -122,6 +134,11 @@ interface MessageBubbleProps {
   onToggleReaction: (messageId: string, reaction: string) => void;
   onTogglePin: (messageId: string) => void;
   onMarkUnread: (message: any) => void;
+  /**
+   * Opens "Message info" (read by / not read yet). Passed only where it makes
+   * sense — omitted in self-chat, where nobody else can read the message.
+   */
+  onShowInfo?: (message: any) => void;
   /** `optionIds` is the COMPLETE selection — `[]` retracts the vote. */
   onVotePoll: (messageId: string, poll: Poll, optionIds: string[]) => void;
   onClosePoll: (messageId: string) => Promise<void>;
@@ -266,6 +283,7 @@ const SelectionCheckbox: React.FC<{
 
 // ── Reply preview ──
 
+/** Quoted message at the top of a reply bubble; clicking it scrolls to the original. */
 function ReplyPreview({
   message,
   replyMsg,
@@ -362,6 +380,7 @@ function ReplyPreview({
 
 // ── Main component ──
 
+/** One message: picks a layout (tombstone, poll, image, emoji, text/media) and wraps it in a context menu. */
 const MessageBubble: React.FC<MessageBubbleProps> = ({
   message,
   isSender,
@@ -379,6 +398,7 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
   onToggleReaction,
   onTogglePin,
   onMarkUnread,
+  onShowInfo,
   onVotePoll,
   onClosePoll,
   bubbleMaxWidthClass,
@@ -401,6 +421,7 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
   // share one confirmation and one in-flight state.
   const [closePollOpen, setClosePollOpen] = useState(false);
   const [closingPoll, setClosingPoll] = useState(false);
+  const [responsesOpen, setResponsesOpen] = useState(false);
   const chatuserId = getEncodedCookie("chatuserId") || "";
 
   // Every message renders from its ordered attachment list — a single
@@ -420,13 +441,21 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   // Same creator fallback as the poll bubble: a just-created poll arrives on a
   // broadcast, which never carries `canClose`.
-  const canClosePoll = !!poll && (!!poll.canClose || isSender) && !poll.isClosed;
+  // (A mandatory poll's creator can always close it; a group admin can't —
+  // for them `canClose` is false and the creator fallback doesn't apply.)
+  const canClosePoll =
+    !!poll && (!!poll.canClose || isSender) && !pollIsEffectivelyClosed(poll);
+  // "View responses" — creator, or the admin build (the super admin lives
+  // there). The server answers 422 to anyone else, shown in the dialog.
+  const canViewResponses = !!poll?.isMandatory && (isSender || isAdminBuild());
 
+  // Open the voters dialog, optionally focused on one option.
   const openVoters = (optionId: string | null) => {
     setVotersOptionId(optionId);
     setVotersOpen(true);
   };
 
+  // Close the poll after confirmation, tracking the in-flight state.
   const confirmClosePoll = async () => {
     setClosingPoll(true);
     try {
@@ -455,6 +484,7 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
     !message.replyToMessageId &&
     !imgError;
 
+  // Download the attachment, or every attachment of an album.
   const handleDownload = () => {
     if (isAlbum) {
       // Forwarding clones the whole album, so download every attachment.
@@ -464,11 +494,13 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
     downloadMedia(firstItem?.mediaPath, firstItem?.mediaName || "document");
   };
 
+  // Copy the message text (or caption).
   const handleCopy = () => {
     navigator.clipboard.writeText(bodyText);
     toast.success("Copied to clipboard");
   };
 
+  // Copy the image itself to the clipboard.
   const handleCopyImage = async () => {
     const url = firstItem?.mediaPath;
     if (!url) return;
@@ -569,6 +601,14 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
           <Users className="h-4 w-4" /> View votes
         </ContextMenuItem>
       )}
+      {canViewResponses && (
+        <ContextMenuItem
+          onClick={() => setResponsesOpen(true)}
+          className="gap-2 rounded-lg px-2.5 py-2 text-sm"
+        >
+          <ClipboardList className="h-4 w-4" /> View responses
+        </ContextMenuItem>
+      )}
       {/* Creator or group admin only — `canClose` comes from an addressed payload. */}
       {canClosePoll && !readOnly && (
         <ContextMenuItem
@@ -593,6 +633,20 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
         >
           <MailOpen className="h-4 w-4" /> Mark as unread
         </ContextMenuItem>
+      )}
+      {/* Sender-only, and only once the server has the message (an id) and it
+          still exists. */}
+      {isSender && onShowInfo && !readOnly && message.messageId && !message.isDeleted && (
+        <ContextMenuItem
+          onClick={() => onShowInfo(message)}
+          className="gap-2 rounded-lg px-2.5 py-2 text-sm"
+        >
+          <Info className="h-4 w-4" /> Info
+        </ContextMenuItem>
+      )}
+      {/* Private to you — works on your own messages too. */}
+      {message.messageId && !message.isDeleted && (
+        <RemindMeSubmenu messageId={message.messageId} />
       )}
       <ContextMenuItem
         onClick={() => onTogglePin(message.messageId)}
@@ -661,6 +715,7 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
     );
   }
 
+  // Video thumbnail with a play button; click opens the lightbox.
   function renderVideo(path: string) {
     const isLandscape = isLandscapeSize(vidSize);
     return (
@@ -698,6 +753,7 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
     );
   }
 
+  // File chip for documents/audio; click downloads it.
   function renderDocument(name?: string) {
     return (
       <div
@@ -891,6 +947,7 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   // ── Bubble content ──
 
+  // Choose the bubble layout; checked in order, first match wins.
   function renderBubbleContent() {
     // Deleted message → tombstone placeholder (WhatsApp-style)
     if (message.isDeleted) {
@@ -995,6 +1052,8 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
             onRequestClosePoll={() => setClosePollOpen(true)}
             closing={closingPoll}
             onOpenVoters={openVoters}
+            canViewResponses={canViewResponses}
+            onOpenResponses={() => setResponsesOpen(true)}
             timestamp={
               <BubbleTimestamp
                 time={message.created}
@@ -1137,6 +1196,7 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
     );
   }
 
+  // Edited if flagged by the server, or its updated time differs from created.
   const isEdited = message.isEdited === true || (message.updated && message.updated !== message.created);
 
   // ── Main render ──
@@ -1290,6 +1350,16 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
         />
       )}
 
+      {/* Mandatory poll: who answered */}
+      {poll?.isMandatory && (
+        <MandatoryPollReportDialog
+          open={responsesOpen}
+          onOpenChange={setResponsesOpen}
+          messageId={message.messageId}
+          poll={poll}
+        />
+      )}
+
       {/* Close-poll confirmation */}
       {poll && (
         <AlertDialog open={closePollOpen} onOpenChange={setClosePollOpen}>
@@ -1350,6 +1420,7 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
 
 // ── React.memo ──
 
+/** Memo check: re-render only when a field the bubble actually shows has changed. */
 function areEqual(
   prev: MessageBubbleProps,
   next: MessageBubbleProps
@@ -1369,6 +1440,7 @@ function areEqual(
     prev.isSelected === next.isSelected &&
     prev.isSelectionMode === next.isSelectionMode &&
     prev.readOnly === next.readOnly &&
+    prev.onShowInfo === next.onShowInfo &&
     prev.showSenderInfo === next.showSenderInfo &&
     prev.message.reactions === next.message.reactions &&
     prev.message.isPinned === next.message.isPinned &&

@@ -1,3 +1,5 @@
+// Chat composer: textarea with @mentions, emoji, attachments, link previews,
+// drafts, typing indicator, and reply/edit modes.
 import React, {
   forwardRef,
   useCallback,
@@ -26,6 +28,7 @@ import { Hint } from "@/components/ui/tooltip";
 
 // ── Types ──
 
+/** Text + reply/edit state is owned by ChatArea; the composer reports changes back. */
 export interface MessageInputProps {
   message: string;
   onMessageChange: (message: string) => void;
@@ -53,6 +56,7 @@ export interface MessageInputProps {
   onCreatePoll?: () => void;
 }
 
+/** Methods ChatArea calls via ref — e.g. forwarding drag/drop from the whole chat pane. */
 export interface MessageInputHandle {
   focus: () => void;
   handleDragOver: (e: React.DragEvent) => void;
@@ -63,6 +67,7 @@ export interface MessageInputHandle {
 
 // ── Caret position helper ──
 
+// Textarea styles copied onto a hidden mirror div so text wraps identically.
 const MIRROR_PROPS = [
   "direction", "boxSizing", "width", "height", "overflowX", "overflowY",
   "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
@@ -73,6 +78,7 @@ const MIRROR_PROPS = [
   "whiteSpace", "wordWrap", "wordBreak",
 ] as const;
 
+/** Pixel position of the caret inside a textarea — used to place the @mention dropdown. */
 function getCaretPixelPosition(
   textarea: HTMLTextAreaElement,
   caretIndex: number
@@ -116,6 +122,7 @@ function getCaretPixelPosition(
 
 // ── Component ──
 
+/** The composer. Sends text over the socket via `emit`; files go through useFileUpload. */
 const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(
   (
     {
@@ -153,6 +160,7 @@ const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(
     const typingRef = useRef(false);
     const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+    // Emit "typing" once, then auto-emit "stopTyping" after 2s of no keystrokes.
     const emitTyping = useCallback(() => {
       if (!isConnected) return;
       if (!typingRef.current) {
@@ -167,6 +175,7 @@ const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(
       }, 2000);
     }, [emit, isConnected]);
 
+    // Stop the typing indicator immediately (e.g. on send or clearing the box).
     const emitStopTyping = useCallback(() => {
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       if (typingRef.current) {
@@ -380,6 +389,7 @@ const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(
       [onMessageChange, mentionMembers, talkType, emitTyping, emitStopTyping]
     );
 
+    // Replace the partial "@xyz" before the caret with the chosen name, keep caret after it.
     const handleMentionClick = useCallback(
       (name: string) => {
         const caretPosition = textareaRef.current?.selectionStart || 0;

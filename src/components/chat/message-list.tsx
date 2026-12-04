@@ -1,3 +1,5 @@
+// Virtualised message list for the open chat: unread positioning, read-on-view,
+// scroll-to-message, and grouping of media/reply-all bursts into single bubbles.
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { useMessageCacheStore } from "@/stores/message-cache-store";
@@ -11,6 +13,7 @@ import ReplyAllBubble from "@/components/chat/reply-all-bubble";
 import { MessageListSkeleton } from "@/components/chat/message-list-skeleton";
 import { ScrollToBottom } from "@/components/chat/scroll-to-bottom";
 
+/** Imperative API that ChatArea calls through a ref. */
 export interface MessageListHandle {
   scrollToBottom: () => void;
   scrollToMessage: (messageId: string) => void;
@@ -18,6 +21,7 @@ export interface MessageListHandle {
   openAtMessageMarkingRead: (messageId: string) => void;
 }
 
+/** Message actions are passed through to the bubbles; ChatArea owns their logic. */
 interface MessageListProps {
   talkId: string;
   onReply: (msg: any) => void;
@@ -44,6 +48,7 @@ interface MessageListProps {
   onToggleReaction: (messageId: string, reaction: string) => void;
   onTogglePin: (messageId: string) => void;
   onMarkUnread: (message: any) => void;
+  onShowInfo?: (message: any) => void;
   onVotePoll: (messageId: string, poll: any, optionIds: string[]) => void;
   onClosePoll: (messageId: string) => Promise<void>;
 }
@@ -160,6 +165,7 @@ function computeReplyAllGroups(messages: any[]): Map<string, { messages: any[]; 
   return groups;
 }
 
+/** Renders the store's `formattedMessages` with react-virtuoso and tracks what the user has read. */
 export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(function MessageList({
   talkId,
   onReply,
@@ -181,6 +187,7 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
   onToggleReaction,
   onTogglePin,
   onMarkUnread,
+  onShowInfo,
   onVotePoll,
   onClosePoll,
 }, ref) {
@@ -247,6 +254,7 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
   // scroll isn't enough during the initial settle.
   const allReadSettleUntilRef = useRef(Date.now() + 2500);
 
+  // Chat changed: reset per-chat refs during render so this render already uses fresh values.
   if (prevTalkIdRef.current !== talkId) {
     // Reset when switching chats
     initialUnreadRef.current = null;
@@ -260,6 +268,7 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
     if (readyTimerRef.current) clearTimeout(readyTimerRef.current);
   }
 
+  // First render with this chat's data: open at the first unread, or at the bottom if all read.
   if (
     initialUnreadRef.current === null &&
     formattedMessages.length > 0 &&
@@ -421,6 +430,7 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
     return idx >= 0 ? idx : -1;
   }, [formattedMessages, readMessages, chatuserId]);
 
+  // Mark one message read: tell the server, update the store, remember it locally.
   const markAsRead = useCallback(
     (messageId: string, created: string) => {
       if (markedAsReadRef.current.has(messageId)) return;
@@ -437,6 +447,8 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
     [readMessagesApi, talkId, dispatchMessage]
   );
 
+  // Virtuoso's visible-range callback: read-on-view, plus the "unread below" count
+  // for the scroll-to-bottom button.
   const handleRangeChanged = useCallback(
     ({ startIndex, endIndex }: { startIndex: number; endIndex: number }) => {
       lastVisibleRangeRef.current = { startIndex, endIndex };
@@ -510,6 +522,7 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
   // Keep ref in sync so the settling timer can call the latest version
   handleRangeChangedRef.current = handleRangeChanged;
 
+  // Jump to the newest message.
   const scrollToBottom = useCallback(() => {
     virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
   }, []);
@@ -546,6 +559,7 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
 
 
 
+  // Jump/highlight state. Bumping `virtuosoKey` remounts Virtuoso at `forceScrollIndex`.
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [pendingScrollId, setPendingScrollId] = useState<string | null>(null);
   const [forceScrollIndex, setForceScrollIndex] = useState<number | null>(null);
@@ -571,6 +585,7 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
   const scrollSearchRef = useRef(false);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Briefly (2s) highlight a message after jumping to it.
   const highlightMessage = useCallback((messageId: string) => {
     if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     setHighlightedId(messageId);
@@ -638,6 +653,8 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
     }, 150);
   }, [formattedMessages, firstItemIndex, pendingScrollId, highlightMessage, findMessageIndex, resolveGroupTarget]);
 
+  // Scroll to a message; if it isn't loaded, page in older history until it
+  // appears (up to 20 pages) and let the pending-scroll effect finish the jump.
   const scrollToMessage = useCallback(
     async (messageId: string) => {
       if (scrollSearchRef.current) return;
@@ -744,8 +761,10 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
     [formattedMessages, findMessageIndex, resolveGroupTarget, markAsRead, highlightMessage, scrollToMessage]
   );
 
+  // Expose the MessageListHandle methods to ChatArea.
   useImperativeHandle(ref, () => ({ scrollToBottom, scrollToMessage, markAllAsRead, openAtMessageMarkingRead }), [scrollToBottom, scrollToMessage, markAllAsRead, openAtMessageMarkingRead]);
 
+  // Nothing loaded yet: skeleton while fetching, otherwise an empty background.
   if (!isMsgApiCall || formattedMessages.length === 0) {
     if (isLoading) {
       return <MessageListSkeleton />;
@@ -757,6 +776,7 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
     <div
       className="relative h-full chat-bg"
     >
+      {/* startReached/endReached page in older/newer messages; itemContent picks the row type */}
       <Virtuoso
         key={`${talkId}-${virtuosoKey}`}
         ref={virtuosoRef}
@@ -978,6 +998,7 @@ export const MessageList = React.forwardRef<MessageListHandle, MessageListProps>
                 onToggleReaction={onToggleReaction}
                 onTogglePin={onTogglePin}
                 onMarkUnread={onMarkUnread}
+                onShowInfo={onShowInfo}
                 onVotePoll={onVotePoll}
                 onClosePoll={onClosePoll}
               />

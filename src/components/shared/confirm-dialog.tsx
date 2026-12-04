@@ -1,3 +1,4 @@
+// Reusable yes/cancel confirmation modal built on the shadcn AlertDialog.
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,6 +19,7 @@ interface ConfirmDialogProps {
   onConfirm: () => void;
 }
 
+/** Controlled confirm dialog: runs onConfirm then closes itself. */
 export function ConfirmDialog({
   open,
   onOpenChange,
@@ -36,6 +38,8 @@ export function ConfirmDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
+            // White label on dark accents; black accent's light-grey button keeps dark text.
+            className="[.dark:not(.accent-black)_&]:text-white"
             onClick={() => {
               onConfirm();
               onOpenChange(false);

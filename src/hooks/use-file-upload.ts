@@ -1,3 +1,4 @@
+// Composer attachments: pick/paste/drop files, validate them, upload, and send as one message.
 import { useState, useRef, useCallback } from "react";
 import logger from "@/lib/logger";
 import { toast } from "sonner";
@@ -6,6 +7,7 @@ import { encodeBitmapToBlob } from "@/lib/image-encode";
 
 // ── Constants ─────────────────────────────────────────────────
 
+// Allowed MIME types by category (anything else is rejected).
 const DOC_TYPES = [
   "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -40,6 +42,7 @@ const IMAGE_TYPES = [
 
 const ALL_ALLOWED = [...DOC_TYPES, ...VIDEO_TYPES, ...IMAGE_TYPES];
 
+// Per-file size limits (must match the backend).
 const MAX_DOC_IMAGE_SIZE = 12 * 1024 * 1024; // 12 MB
 const MAX_VIDEO_SIZE = 18 * 1024 * 1024; // 18 MB
 
@@ -50,6 +53,7 @@ const MAX_VIDEO_SIZE = 18 * 1024 * 1024; // 18 MB
 
 const HEIC_EXT = /\.(heic|heif)$/i;
 
+// True for HEIC/HEIF by MIME type, or by extension when the type is empty.
 function isHeicFile(file: File): boolean {
   return (
     file.type === "image/heic" ||
@@ -84,10 +88,12 @@ export function attachmentType(file: File): "IMAGE" | "VIDEO" | "DOCUMENT" {
 const IMAGE_URL_RE =
   /^https?:\/\/\S+\.(png|jpe?g|gif|webp|bmp|svg|heic|heif)(\?\S*)?$/i;
 
+// Pasted text looks like a direct image link.
 function isProbableImageUrl(text: string): boolean {
   return IMAGE_URL_RE.test(text);
 }
 
+// Download an image URL into a File; null if it fails or isn't an image (CORS can block it).
 async function fetchUrlAsFile(url: string): Promise<File | null> {
   try {
     const res = await fetch(url);
@@ -142,12 +148,18 @@ async function compressImageToLimit(file: File, maxBytes: number): Promise<File>
 type FileType = "IMAGE" | "VIDEO" | "DOCUMENT";
 
 interface UseFileUploadOptions {
+  /** Talk socket emit, used to send the message after upload. */
   emit: (event: string, data?: any, ack?: (response: any) => void) => void;
+  /** Talk socket status — sending is refused while offline. */
   isConnected: boolean;
 }
 
 // ── Hook ──────────────────────────────────────────────────────
 
+/**
+ * Attachment state and handlers for the chat composer (max 10 files).
+ * Spread the `handle*` functions onto the input/textarea/drop zone; call `uploadFiles` on send.
+ */
 export default function useFileUpload({
   emit,
   isConnected,
@@ -159,11 +171,14 @@ export default function useFileUpload({
   // a toast in there re-fires on unrelated re-renders, e.g. removing a file).
   const selectedFilesRef = useRef<File[]>([]);
   selectedFilesRef.current = selectedFiles;
+  // Drop-zone highlight and upload-in-progress flags.
   const [isFileDragging, setIsFileDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
 
   // ── Refs ──
+  // Hidden <input type="file"> clicked by openFilePicker.
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Counts nested dragenter/dragleave so child elements don't flicker the overlay.
   const dragCounter = useRef(0);
 
   // Store latest emit/isConnected in refs to avoid stale closures
@@ -174,12 +189,14 @@ export default function useFileUpload({
 
   // ── Utilities ──
 
+  // Upload category for a file (by MIME prefix).
   const getFileType = useCallback((file: File): FileType => {
     if (file.type.startsWith("image/")) return "IMAGE";
     if (file.type.startsWith("video/")) return "VIDEO";
     return "DOCUMENT";
   }, []);
 
+  // Used by the preview to choose thumbnail vs file icon.
   const isImage = useCallback(
     (file: File): boolean => file.type.startsWith("image/"),
     []
@@ -250,6 +267,7 @@ export default function useFileUpload({
     }
   }, []);
 
+  // Add files from any source; optionally compress oversized images (used for paste).
   const addFiles = useCallback(async (
     newFiles: File[],
     opts?: { compressOversizedImages?: boolean }
@@ -291,6 +309,7 @@ export default function useFileUpload({
     commitValidFiles(processed);
   }, [commitValidFiles]);
 
+  // Remove one file from the selection / clear all.
   const removeFile = useCallback((index: number) => {
     setSelectedFiles((prev) => prev.filter((_, i) => i !== index));
   }, []);
@@ -406,12 +425,14 @@ export default function useFileUpload({
 
   // ── File picker ──
 
+  // Open the OS file dialog.
   const openFilePicker = useCallback(() => {
     fileInputRef.current?.click();
   }, []);
 
   // ── Event handlers ──
 
+  // <input type="file"> onChange.
   const handleFileChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const files = Array.from(event.target.files || []);
@@ -421,6 +442,7 @@ export default function useFileUpload({
     [addFiles]
   );
 
+  // Textarea onPaste: picks up pasted files or a pasted image URL; plain text pastes normally.
   const handlePaste = useCallback(
     (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const items = Array.from(event.clipboardData.items);
@@ -455,6 +477,7 @@ export default function useFileUpload({
     [addFiles]
   );
 
+  // Drag-and-drop handlers for the chat area drop zone.
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
   }, []);

@@ -1,3 +1,4 @@
+// shadcn/ui Form helpers wiring react-hook-form fields to labels/errors.
 import * as React from "react"
 import type { Label as LabelPrimitive } from "radix-ui"
 import { Slot } from "radix-ui"

@@ -1,3 +1,5 @@
+// Top bar of an open chat: name/avatar, in-chat search, pinned/media/mute actions
+// and the bulk-action bar while selecting messages.
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Bell, BellOff, ChevronDown, ChevronUp, Download, Forward, Image, Pin, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,6 +18,8 @@ interface ChatHeaderProps {
   isActive: boolean;
   isMobile: boolean;
   isGroupAdmin: boolean;
+  /** "<me> (You)" — no presence line. */
+  isSelfChat?: boolean;
   groupMemberCount: number;
   isSelectionMode: boolean;
   selectedCount: number;
@@ -29,6 +33,8 @@ interface ChatHeaderProps {
   onDeleteSelected?: () => void;
   // Search props
   isSearchOpen: boolean;
+  /** Bumped on every Ctrl/Cmd+F — focus the search input even if it's already open. */
+  searchFocusRequest?: number;
   searchTerm: string;
   onSearchTermChange: (term: string) => void;
   searchResultCount: number;
@@ -50,6 +56,7 @@ interface ChatHeaderProps {
   onToggleMute?: (isMuted: boolean, muteUntil: string | null) => void;
 }
 
+/** Header for the active chat; all actions are callbacks owned by ChatArea. */
 const ChatHeader: React.FC<ChatHeaderProps> = ({
   receiverName,
   receiverProfile,
@@ -58,6 +65,7 @@ const ChatHeader: React.FC<ChatHeaderProps> = ({
   talkType,
   isActive,
   isMobile,
+  isSelfChat = false,
   groupMemberCount,
   isSelectionMode,
   selectedCount,
@@ -69,6 +77,7 @@ const ChatHeader: React.FC<ChatHeaderProps> = ({
   onForwardSelected,
   onDeleteSelected,
   isSearchOpen,
+  searchFocusRequest = 0,
   searchTerm,
   onSearchTermChange,
   searchResultCount,
@@ -89,16 +98,27 @@ const ChatHeader: React.FC<ChatHeaderProps> = ({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const isPrivate = talkType === "PRIVATE";
   const isGroup = talkType === "GROUP";
-  const displayName = isPrivate ? receiverName : talkName;
+  const displayName = isPrivate
+    ? isSelfChat
+      ? `${receiverName || "Me"} (You)`
+      : receiverName
+    : talkName;
   const displayProfile = isPrivate ? receiverProfile : talkProfile;
 
-  // Auto-focus search input when opened
+  // Focus the search input when it opens, and again on every Ctrl/Cmd+F —
+  // selecting the text so typing replaces the previous search.
   useEffect(() => {
-    if (isSearchOpen) {
-      setTimeout(() => searchInputRef.current?.focus(), 100);
-    }
-  }, [isSearchOpen]);
+    if (!isSearchOpen) return;
+    const t = setTimeout(() => {
+      const el = searchInputRef.current;
+      if (!el) return;
+      el.focus();
+      el.select();
+    }, 100);
+    return () => clearTimeout(t);
+  }, [isSearchOpen, searchFocusRequest]);
 
+  // Enter = next match, Shift+Enter = previous, Escape = close search.
   const handleSearchKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") {
       if (e.shiftKey) {
@@ -162,7 +182,10 @@ const ChatHeader: React.FC<ChatHeaderProps> = ({
                   </Hint>
                 )}
               </p>
-              {isPrivate && (
+              {isPrivate && isSelfChat && (
+                <p className="text-xs text-muted-foreground">Message yourself</p>
+              )}
+              {isPrivate && !isSelfChat && (
                 <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <span
                     className={cn(

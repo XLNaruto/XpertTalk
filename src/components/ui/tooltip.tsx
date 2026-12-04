@@ -1,5 +1,6 @@
 "use client"
 
+// shadcn/ui Tooltip primitives (Radix-based). Needs a TooltipProvider ancestor.
 import * as React from "react"
 import { Slot, Tooltip as TooltipPrimitive } from "radix-ui"
 

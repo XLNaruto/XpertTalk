@@ -1,3 +1,5 @@
+// Collapses a run of consecutive media messages (see computeMediaGroups in
+// message-list) into one tiled bubble with shared actions.
 import React, { useState } from "react";
 import {
   Play,
@@ -30,6 +32,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { cn } from "@/lib/utils";
+import { RemindMeSubmenu } from "@/components/reminders/remind-me";
 import { format } from "date-fns";
 import { getEncodedCookie } from "@/lib/encryption";
 import { QuickReactionsBar } from "@/components/chat/quick-reactions-bar";
@@ -83,6 +86,7 @@ const SelectionCheckbox: React.FC<{
   </button>
 );
 
+/** Tiled bubble for a media group: per-tile reply/forward/select, plus "delete all". */
 function MediaGrid({
   messages,
   isSender,
@@ -113,6 +117,7 @@ function MediaGrid({
   const lastMessage = messages[messages.length - 1];
   const total = messages.length;
 
+  // Confirmed from the dialog: delete every message in the group.
   const handleDeleteAll = () => {
     onDeleteAll(messages.map((m) => m.messageId));
     setDeleteConfirmOpen(false);
@@ -406,6 +411,7 @@ function MediaGrid({
                 <MailOpen className="h-4 w-4" /> Mark as unread
               </ContextMenuItem>
             )}
+            {messages[0]?.messageId && <RemindMeSubmenu messageId={messages[0].messageId} />}
             {isSender && canDeleteAll && (
               <ContextMenuItem
                 className="gap-2 rounded-lg px-2.5 py-2 text-sm"

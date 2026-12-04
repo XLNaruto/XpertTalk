@@ -1,3 +1,4 @@
+// Clickable event card for the Events list: title, time + countdown, status, participant avatars.
 import { CalendarClock, Crown, Users } from "lucide-react";
 
 import type { EventRecord } from "@/lib/events-api";
@@ -7,8 +8,10 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { displayName } from "@/lib/event-users";
 import { cn } from "@/lib/utils";
 
+// Avatars shown before collapsing the rest into "+N more".
 const MAX_AVATARS = 3;
 
+/** One event row; crown icon marks events the current user created. */
 export function EventListItem({
   event,
   onClick,

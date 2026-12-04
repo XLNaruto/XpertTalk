@@ -1,3 +1,4 @@
+// Login page (route: /auth) — animated background plus the LoginForm card.
 import { useEffect, useRef } from "react";
 import { LoginForm } from "@/components/auth/login-form";
 import { toAbsoluteUrl } from "@/lib/helpers";
@@ -7,6 +8,7 @@ function DotsCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const colorRef = useRef<[number, number, number]>([167, 139, 250]);
 
+  // Set up the canvas animation loop once; tracks theme colour and window size, cleans up on unmount.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -71,6 +73,7 @@ function DotsCanvas() {
       });
     }
 
+    // One frame: move dots (wrapping at edges), draw connecting lines, then the dots.
     function draw() {
       ctx.clearRect(0, 0, W, H);
       const [pr, pg, pb] = colorRef.current;
@@ -136,6 +139,7 @@ function DotsCanvas() {
   );
 }
 
+/** Full-screen login page with a glass card around the form. */
 export default function AuthPage() {
   return (
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background">

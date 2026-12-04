@@ -1,3 +1,4 @@
+// Firebase Cloud Messaging setup for web push notifications.
 import { initializeApp } from "firebase/app";
 import { getMessaging, getToken } from "firebase/messaging";
 
@@ -14,6 +15,10 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const messaging = getMessaging(app);
 
+/**
+ * Ask for notification permission and return this device's FCM push token
+ * ("" if denied or failed). Needs the service worker to be registered.
+ */
 export const generateToken = async () => {
   const permission = await Notification.requestPermission();
   let token = "";

@@ -1,3 +1,4 @@
+// shadcn/ui Input primitive. Prefer reusing over raw <input> styling.
 import * as React from "react"
 
 import { cn } from "@/lib/utils"

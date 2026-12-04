@@ -1,3 +1,4 @@
+// Grid of tiles for a message carrying several attachments.
 import React from "react";
 import { Play, FileText } from "lucide-react";
 import { cn } from "@/lib/utils";

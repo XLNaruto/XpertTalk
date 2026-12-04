@@ -1,3 +1,4 @@
+// Online/offline flag for showing a connectivity banner.
 import { useEffect, useState } from "react";
 
 /**
@@ -12,6 +13,7 @@ export function useOnlineStatus() {
     typeof navigator !== "undefined" ? navigator.onLine : true
   );
 
+  // Follow the browser's online/offline events.
   useEffect(() => {
     const goOnline = () => setIsOnline(true);
     const goOffline = () => setIsOnline(false);

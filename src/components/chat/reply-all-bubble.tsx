@@ -1,3 +1,4 @@
+// Bubble for a "reply all" group: one reply text shown against several media items.
 import React, { useState } from "react";
 import {
   Reply,
@@ -29,6 +30,7 @@ import {
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { formatMessage } from "@/lib/message-formatters";
 import { cn } from "@/lib/utils";
+import { RemindMeSubmenu } from "@/components/reminders/remind-me";
 import { format } from "date-fns";
 import { getEncodedCookie } from "@/lib/encryption";
 import { QuickReactionsBar } from "@/components/chat/quick-reactions-bar";
@@ -130,6 +132,7 @@ function ReplyMediaGrid({
 
 // ── Main component ──
 
+/** Renders the grouped reply messages as a single bubble with one menu and reactions. */
 const ReplyAllBubble: React.FC<ReplyAllBubbleProps> = ({
   messages,
   isSender,
@@ -384,6 +387,7 @@ const ReplyAllBubble: React.FC<ReplyAllBubbleProps> = ({
                 <MailOpen className="h-4 w-4" /> Mark as unread
               </ContextMenuItem>
             )}
+            {first?.messageId && <RemindMeSubmenu messageId={first.messageId} />}
             {isSender && canDeleteAll && (
               <ContextMenuItem
                 className="gap-2 rounded-lg px-2.5 py-2 text-sm"

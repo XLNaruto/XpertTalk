@@ -1,3 +1,4 @@
+// Small presentational pieces reused across the broadcast UI (status chip, progress, delivery rows, avatar).
 import {
   CheckCheck,
   CircleAlert,
@@ -23,6 +24,7 @@ import { cn } from "@/lib/utils";
 
 // ── Status chip ─────────────────────────────────────────────────────
 
+/** Label + colour for each overall broadcast status. */
 const STATUS_STYLE: Record<BroadcastStatus, { label: string; className: string }> = {
   SENT: {
     label: "Sent",
@@ -36,6 +38,7 @@ const STATUS_STYLE: Record<BroadcastStatus, { label: string; className: string }
   PENDING: { label: "Sending", className: "bg-primary/10 text-primary" },
 };
 
+/** Pill showing a broadcast's status (falls back to "Sent" for unknown values). */
 export function BroadcastStatusChip({
   status,
   className,
@@ -94,6 +97,7 @@ export function BroadcastProgressBar({
 
 // ── Delivery row ────────────────────────────────────────────────────
 
+/** Icon shown next to each per-recipient delivery status. */
 const DELIVERY_ICON: Record<DeliveryStatus, typeof Clock> = {
   SENT: CheckCheck,
   SKIPPED: CircleSlash,
@@ -116,6 +120,7 @@ export function DeliveryRow({
   const report = "isRead" in row ? row : null;
   const reason = reasonText(row.reason, row.reasonMessage);
 
+  // Pick the status line: read/delivered/deleted for sent rows, else the skip/fail reason.
   let detail = "";
   let detailClass = "text-muted-foreground";
   if (row.status === "SENT") {

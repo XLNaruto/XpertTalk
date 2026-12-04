@@ -1,3 +1,4 @@
+// Full-screen image/video viewer (yet-another-react-lightbox) with custom controls.
 import type { ReactNode } from "react";
 import Lightbox, {
   stopNavigationEventsPropagation,
@@ -38,6 +39,7 @@ export interface LightboxAction {
 /** Last path segment, for slides that carry no name. */
 const baseName = (url: string) => url.split(/[?#]/)[0].split("/").pop() || "Media";
 
+// Display name for a slide: its own name, else the URL's file name.
 const slideTitle = (slide?: MediaSlide) =>
   slide?.mediaName || (slide?.mediaPath ? baseName(slide.mediaPath) : "Media");
 
@@ -157,6 +159,7 @@ function LightboxButton({
   );
 }
 
+/** Previous / next slide arrow; disabled at either end of the set. */
 function NavButton({ action }: { action: "prev" | "next" }) {
   const { prev, next } = useController();
   const { prevDisabled, nextDisabled } = useNavigationState();
@@ -175,6 +178,7 @@ function NavButton({ action }: { action: "prev" | "next" }) {
   );
 }
 
+/** Closes the viewer. */
 function CloseButton() {
   const { close } = useController();
   return (

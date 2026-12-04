@@ -1,8 +1,9 @@
+// Right-side broadcast sheet: home tabs (lists/history) plus stacked list-detail and report views.
 import { useState } from "react";
 import { History, Loader2, Megaphone, Plus, RefreshCw } from "lucide-react";
 
 import { useBroadcastStore, type BroadcastTab } from "@/stores/broadcast-store";
-import type { BroadcastListSummary } from "@/lib/broadcast-api";
+import { summaryFromDetail, type BroadcastListSummary } from "@/lib/broadcast-api";
 import {
   BroadcastListDialog,
   type ListDialogMode,
@@ -28,6 +29,7 @@ export function BroadcastSheet() {
   const isOpen = useBroadcastStore((s) => s.isOpen);
   const close = useBroadcastStore((s) => s.close);
   const stack = useBroadcastStore((s) => s.stack);
+  // Navigation is a stack in the store; render whatever is on top, else the home tabs.
   const top = stack[stack.length - 1];
 
   return (
@@ -55,6 +57,7 @@ export function BroadcastSheet() {
   );
 }
 
+/** Home view: header actions, in-progress send cards, and the Lists/History tabs. */
 function BroadcastHome() {
   const tab = useBroadcastStore((s) => s.tab);
   const setTab = useBroadcastStore((s) => s.setTab);
@@ -101,6 +104,7 @@ function BroadcastHome() {
         </div>
       </div>
 
+      {/* Sends still being tracked (live progress) */}
       {trackedSends.length > 0 && (
         <div className="space-y-2 border-b border-border p-3">
           {trackedSends.map((t) => (
@@ -152,14 +156,7 @@ function BroadcastHome() {
         onOpenChange={(open) => !open && setDialog(null)}
         onDone={(created) => {
           if (!created) return;
-          upsertList({
-            broadcastlistId: created.broadcastlistId,
-            name: created.name,
-            memberCount: created.memberCount,
-            maxMembers: created.maxMembers,
-            lastBroadcast: null,
-            created: created.created,
-          });
+          upsertList(summaryFromDetail(created));
           push({ kind: "list", broadcastlistId: created.broadcastlistId });
           refreshLists();
         }}
@@ -168,6 +165,7 @@ function BroadcastHome() {
   );
 }
 
+/** Paged list of your broadcast lists (with empty/error states). */
 function ListsTab({
   onCreate,
   onOpen,
@@ -220,6 +218,7 @@ function ListsTab({
   );
 }
 
+/** Paged history of all past broadcasts across lists. */
 function HistoryTab({
   onOpen,
   onOpenList,
@@ -261,6 +260,7 @@ function HistoryTab({
   );
 }
 
+// Small local state helpers shared by both tabs.
 function Spinner() {
   return (
     <div className="flex h-40 items-center justify-center">

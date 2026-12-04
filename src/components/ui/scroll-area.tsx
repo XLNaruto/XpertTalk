@@ -1,3 +1,4 @@
+// shadcn/ui ScrollArea primitive (Radix-based) with styled scrollbars.
 import * as React from "react"
 import { ScrollArea as ScrollAreaPrimitive } from "radix-ui"
 

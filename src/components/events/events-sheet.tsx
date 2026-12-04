@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
-import { CalendarPlus, CalendarX2, Loader2, RefreshCw } from "lucide-react";
+// Events side sheet: upcoming/past list, event details view, and the create/edit form.
+import { useMemo, useState, type ReactNode } from "react";
+import { CalendarClock, CalendarPlus, CalendarX2, Loader2, RefreshCw } from "lucide-react";
 
 import { splitEvents, useEventsStore } from "@/stores/events-store";
 import type { EventRecord } from "@/lib/events-api";
@@ -41,6 +42,7 @@ export function EventsSheet() {
 
   const { upcoming, past } = useMemo(() => splitEvents(events), [events]);
 
+  // Open the form empty (create) vs. prefilled with an event (edit).
   const openCreate = () => {
     setEditing(null);
     setFormOpen(true);
@@ -63,6 +65,7 @@ export function EventsSheet() {
             Events you created or were invited to.
           </SheetDescription>
 
+          {/* Detail view replaces the list while an event is selected */}
           {activeEventId ? (
             <EventDetails
               event={detail}
@@ -140,7 +143,7 @@ export function EventsSheet() {
                     <EventGroup
                       label="Upcoming"
                       events={upcoming}
-                      emptyText="Nothing coming up."
+                      empty={<UpcomingEmpty onCreate={openCreate} />}
                       onOpen={openEventDetail}
                     />
                     <EventGroup
@@ -165,25 +168,27 @@ export function EventsSheet() {
   );
 }
 
+// Labelled section ("Upcoming", "Past & cancelled") of event cards.
 function EventGroup({
   label,
   events,
-  emptyText,
+  empty,
   onOpen,
 }: {
   label: string;
   events: EventRecord[];
-  emptyText?: string;
+  /** Shown when the group has no events; without it an empty group is hidden. */
+  empty?: ReactNode;
   onOpen: (id: string) => void;
 }) {
-  if (events.length === 0 && !emptyText) return null;
+  if (events.length === 0 && !empty) return null;
   return (
     <div className="space-y-2">
       <p className="px-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground/80">
         {label}
       </p>
       {events.length === 0 ? (
-        <p className="px-1 text-xs text-muted-foreground">{emptyText}</p>
+        empty
       ) : (
         <div className="space-y-2">
           {events.map((event) => (
@@ -195,6 +200,25 @@ function EventGroup({
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Nothing upcoming (but there are past events) — a quiet card, not a bare line. */
+function UpcomingEmpty({ onCreate }: { onCreate: () => void }) {
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-dashed border-border bg-muted/30 px-3.5 py-3">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <CalendarClock className="h-4.5 w-4.5" strokeWidth={1.8} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-foreground">No upcoming events</p>
+        <p className="text-xs text-muted-foreground">You're all clear for now.</p>
+      </div>
+      <Button size="xs" variant="outline" className="shrink-0" onClick={onCreate}>
+        <CalendarPlus />
+        Schedule
+      </Button>
     </div>
   );
 }

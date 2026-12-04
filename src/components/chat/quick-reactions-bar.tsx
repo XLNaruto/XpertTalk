@@ -1,11 +1,14 @@
+// Hover "add reaction" button on a message: quick emoji row + full picker.
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { SmilePlus } from "lucide-react";
 import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
 
+// Lazy-loaded so the picker bundle only downloads when "more" is clicked.
 const EmojiPicker = React.lazy(() => import("@emoji-mart/react"));
 import emojiData from "@emoji-mart/data";
 
+// One-click reactions shown in the bar, before the "+" full picker.
 const QUICK_EMOJIS = ["👍", "✅", "😂", "😮", "😢", "🙏"];
 
 interface QuickReactionsBarProps {
@@ -15,6 +18,7 @@ interface QuickReactionsBarProps {
   onOpenChange?: (open: boolean) => void;
 }
 
+/** Reaction trigger + popover bar; `onOpenChange` lets the bubble stay "hovered" while open. */
 export const QuickReactionsBar: React.FC<QuickReactionsBarProps> = ({
   isSender,
   onQuickReaction,
@@ -33,6 +37,7 @@ export const QuickReactionsBar: React.FC<QuickReactionsBarProps> = ({
   const barRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
 
+  // Picked from the full emoji-mart picker: react, then close everything.
   const handleFullSelect = useCallback(
     (emoji: any) => {
       onFullEmojiSelect(emoji.native);
@@ -42,6 +47,7 @@ export const QuickReactionsBar: React.FC<QuickReactionsBarProps> = ({
     [onFullEmojiSelect]
   );
 
+  // Picked one of QUICK_EMOJIS: react and close the bar.
   const handleQuickReaction = useCallback(
     (emoji: string) => {
       onQuickReaction(emoji);

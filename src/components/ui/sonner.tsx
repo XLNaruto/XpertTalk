@@ -1,5 +1,6 @@
 "use client"
 
+// shadcn/ui Toaster (Sonner) themed with app CSS vars. Mount once at the app root; call toast() anywhere.
 import {
   CircleCheckIcon,
   InfoIcon,
@@ -14,6 +15,17 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       position="top-center"
       className="toaster group"
+      // Custom: restyle description/action buttons to match the app theme.
+      toastOptions={{
+        classNames: {
+          // The library fades descriptions to ~60% — too faint on dark themes.
+          description: "!text-muted-foreground !opacity-100 !text-[12.5px]",
+          // Undo / Retry / View: the app's accent, not a stark white chip.
+          actionButton:
+            "!bg-primary !text-primary-foreground [.dark:not(.accent-black)_&]:!text-white !rounded-md !px-2.5 !font-semibold",
+          cancelButton: "!bg-muted !text-foreground !rounded-md",
+        },
+      }}
       icons={{
         success: <CircleCheckIcon className="size-4" />,
         info: <InfoIcon className="size-4" />,

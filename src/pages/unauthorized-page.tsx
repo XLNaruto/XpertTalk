@@ -1,3 +1,4 @@
+// Access-denied page (route: /unauthorized), also the landing spot after a forced logout.
 import { useNavigate } from "react-router-dom";
 import { ShieldAlert, LogIn, Lock } from "lucide-react";
 import { AppLogo } from "@/components/shared/app-logo";

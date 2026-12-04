@@ -1,3 +1,5 @@
+// Central axios wrappers for every backend call: adds auth headers, encrypts
+// request bodies, decrypts responses and force-logs-out on 401/403.
 import axios from "axios";
 import { clearCookies } from "./cookie";
 import {
@@ -10,6 +12,7 @@ import {
 
 const appStage = import.meta.env.VITE_APP_STAGE || "";
 
+// API base URL is picked per stage: VITE_APP_<STAGE>_API_URL.
 const URL = {
   uatgogagnerurl: import.meta.env[`VITE_APP_${appStage.toUpperCase()}_API_URL`],
 };
@@ -17,9 +20,14 @@ const URL = {
 export const Securitykey = import.meta.env.VITE_APP_ENCRYPT_KEY || "";
 export const publicToken = import.meta.env.VITE_APP_PUBLIC_TOKEN || "";
 
+// Only GETs have a timeout; POST/PATCH use axios defaults.
 const GET_TIMEOUT_MS = 20000;
 
 // API HEADER
+/**
+ * Build axios config with the session token. `encryptionLevel` (0-3, see `eLevel`)
+ * tells the server how the body is encrypted. Pass `true` for multipart uploads.
+ */
 export const apiHeader = (isFormData: any, encryptionLevel: any = 0) => {
   const token = getEncodedCookie("token") || "";
 
@@ -116,6 +124,10 @@ function decryptResponseData(response: any) {
   }
 }
 
+/**
+ * GET `api` with query params. Returns the axios response (decrypted) or
+ * `undefined` on any failure — callers must check `response.data.status` too.
+ */
 export const getData = async (api: string, params: any, headers: any) => {
   try {
     const url = `${URL.uatgogagnerurl}${api}`;
@@ -140,6 +152,7 @@ export const getData = async (api: string, params: any, headers: any) => {
   }
 };
 
+/** POST `api`; plain-object bodies are encrypted per the header's elevel, FormData is sent as-is. */
 export const postData = async (api: string, data: any, headers: any) => {
   try {
     const url = `${URL.uatgogagnerurl}${api}`;
@@ -163,6 +176,7 @@ export const postData = async (api: string, data: any, headers: any) => {
   }
 };
 
+/** PATCH `api`; same encryption and error handling as postData. */
 export const patchData = async (api: string, data: any, headers: any) => {
   try {
     const url = `${URL.uatgogagnerurl}${api}`;
@@ -186,6 +200,7 @@ export const patchData = async (api: string, data: any, headers: any) => {
   }
 };
 
+/** DELETE `api` with a JSON body. Note: the body is NOT encrypted and the response is NOT decrypted. */
 export const deleteData = async (api: string, data: any, headers: any) => {
   try {
     const url = `${URL.uatgogagnerurl}${api}`;
@@ -207,6 +222,7 @@ export const deleteData = async (api: string, data: any, headers: any) => {
   }
 };
 
+/** GET an absolute external URL (no base URL, no auth handling, no decryption). */
 export const getDataThirdParty = async (api: string, params: any, headers: any) => {
   try {
     const url = `${api}`;

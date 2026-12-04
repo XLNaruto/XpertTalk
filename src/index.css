@@ -1224,7 +1224,7 @@ body:has(.yarl__root) [data-slot="alert-dialog-content"] {
   --color-card: #1f2532;
   --color-popover: #272e40;
   --color-primary: #60a5fa;
-  --color-primary-foreground: #1a1e26;
+  --color-primary-foreground: #ffffff;
   --color-ring: #60a5fa;
   --color-secondary: #1f2532;
   --color-muted: #1f2532;
@@ -1233,6 +1233,7 @@ body:has(.yarl__root) [data-slot="alert-dialog-content"] {
   --color-input: #2e384e;
   --color-sidebar-background: #1a1e26;
   --color-sidebar-primary: #60a5fa;
+  --color-sidebar-primary-foreground: #ffffff;
   --color-sidebar-accent: #1f2532;
   --color-sidebar-border: #2e384e;
   --color-sidebar-ring: #60a5fa;
@@ -1454,23 +1455,24 @@ body:has(.yarl__root) [data-slot="alert-dialog-content"] {
   --chat-bg-radial3: rgba(14, 165, 233, 0.03);
 }
 .dark.accent-ocean {
-  --color-background: #1a2226;
-  --color-card: #1f2b32;
-  --color-popover: #243540;
+  --color-background: #0a0a0b;
+  --color-card: #121314;
+  --color-popover: #1a1b1d;
   --color-primary: #38bdf8;
-  --color-primary-foreground: #1a2226;
+  --color-primary-foreground: #ffffff;
   --color-ring: #38bdf8;
-  --color-secondary: #1f2b32;
-  --color-muted: #1f2b32;
-  --color-accent: #1f2b32;
-  --color-border: #2e424e;
-  --color-input: #2e424e;
-  --color-sidebar-background: #1a2226;
+  --color-secondary: #121314;
+  --color-muted: #121314;
+  --color-accent: #121314;
+  --color-border: #26282b;
+  --color-input: #26282b;
+  --color-sidebar-background: #0a0a0b;
   --color-sidebar-primary: #38bdf8;
-  --color-sidebar-accent: #1f2b32;
-  --color-sidebar-border: #2e424e;
+  --color-sidebar-primary-foreground: #ffffff;
+  --color-sidebar-accent: #121314;
+  --color-sidebar-border: #26282b;
   --color-sidebar-ring: #38bdf8;
-  --chat-area-bg: #131a1e;
+  --chat-area-bg: #060607;
   --chat-primary: #38bdf8;
   --chat-check-read: #38bdf8;
   --chat-gradient-from: #0284c7;
@@ -1481,13 +1483,13 @@ body:has(.yarl__root) [data-slot="alert-dialog-content"] {
   --bubble-sent-border: rgba(10, 120, 170, 0.15);
   --bubble-sent-shadow: rgba(0, 0, 0, 0.35);
   --bubble-sent-dark-glow: rgba(56, 189, 248, 0.06);
-  --bubble-recv-bg: #203540;
-  --bubble-recv-color: #e1ecf0;
+  --bubble-recv-bg: #1a1c1f;
+  --bubble-recv-color: #ececec;
   --bubble-recv-shadow1: rgba(0, 0, 0, 0.3);
   --bubble-recv-highlight: rgba(56, 189, 248, 0.04);
   --bubble-recv-inset: rgba(255, 255, 255, 0.04);
-  --chat-active-bg: #204048;
-  --chat-active-border: #285560;
+  --chat-active-bg: #0c2230;
+  --chat-active-border: #12384c;
   --chat-bg-radial1: rgba(56, 189, 248, 0.03);
   --chat-bg-radial2: rgba(40, 170, 230, 0.03);
   --chat-bg-radial3: rgba(56, 189, 248, 0.015);
@@ -2038,6 +2040,83 @@ body:has(.yarl__root) [data-slot="alert-dialog-content"] {
   --chat-bg-radial2: rgba(190, 100, 10, 0.03);
   --chat-bg-radial3: rgba(217, 119, 6, 0.015);
 }
+/* ── Wine (Burgundy trend — wine + black) ── */
+.accent-wine {
+  --color-background: #faf7f2;
+  --color-card: #fffdfa;
+  --color-popover: #fffdfa;
+  --color-primary: #7a1f3d;
+  --color-primary-foreground: #fff;
+  --color-ring: #7a1f3d;
+  --color-secondary: #f4ede9;
+  --color-muted: #f4ede9;
+  --color-accent: #f6e7eb;
+  --color-border: #eadfda;
+  --color-input: #eadfda;
+  --color-sidebar-background: #f4ede9;
+  --color-sidebar-primary: #7a1f3d;
+  --color-sidebar-accent: #f6e7eb;
+  --color-sidebar-border: #eadfda;
+  --color-sidebar-ring: #7a1f3d;
+  --chat-area-bg: #faf7f2;
+  --chat-primary: #7a1f3d;
+  --chat-check-read: #c2416b;
+  --chat-gradient-from: #5e1530;
+  --chat-gradient-to: #7a1f3d;
+  --chat-gradient-hover: #6b1a36;
+  --chat-glow: rgba(122, 31, 61, 0.12);
+  --chat-glow-strong: rgba(122, 31, 61, 0.25);
+  --bubble-sent-border: rgba(94, 21, 48, 0.15);
+  --bubble-sent-shadow: rgba(94, 21, 48, 0.2);
+  --bubble-recv-bg: #fffdfa;
+  --bubble-recv-color: #1a1214;
+  --bubble-recv-shadow1: rgba(26, 18, 20, 0.1);
+  --chat-active-bg: rgba(122, 31, 61, 0.08);
+  --chat-active-border: rgba(122, 31, 61, 0.15);
+  --chat-active-inner-shadow: rgba(94, 21, 48, 0.08);
+  --chat-bg-radial1: rgba(122, 31, 61, 0.04);
+  --chat-bg-radial2: rgba(194, 65, 107, 0.04);
+  --chat-bg-radial3: rgba(184, 145, 90, 0.03);
+}
+.dark.accent-wine {
+  --color-background: #0e0a0b;
+  --color-card: #161012;
+  --color-popover: #1e1619;
+  --color-primary: #a8295a;
+  --color-primary-foreground: #fff;
+  --color-ring: #a8295a;
+  --color-secondary: #1e1619;
+  --color-muted: #1e1619;
+  --color-accent: #2a141c;
+  --color-border: #2a2023;
+  --color-input: #2a2023;
+  --color-sidebar-background: #0e0a0b;
+  --color-sidebar-primary: #a8295a;
+  --color-sidebar-accent: #1e1619;
+  --color-sidebar-border: #2a2023;
+  --color-sidebar-ring: #a8295a;
+  --chat-area-bg: #0b0809;
+  --chat-primary: #a8295a;
+  --chat-check-read: #a8295a;
+  --chat-gradient-from: #8b2246;
+  --chat-gradient-to: #a12b54;
+  --chat-gradient-hover: #96264d;
+  --chat-glow: rgba(168, 41, 90, 0.1);
+  --chat-glow-strong: rgba(168, 41, 90, 0.22);
+  --bubble-sent-border: rgba(139, 34, 70, 0.2);
+  --bubble-sent-shadow: rgba(0, 0, 0, 0.4);
+  --bubble-sent-dark-glow: rgba(168, 41, 90, 0.06);
+  --bubble-recv-bg: #1e1619;
+  --bubble-recv-color: #f5efeb;
+  --bubble-recv-shadow1: rgba(0, 0, 0, 0.35);
+  --bubble-recv-highlight: rgba(168, 41, 90, 0.04);
+  --bubble-recv-inset: rgba(255, 235, 240, 0.04);
+  --chat-active-bg: #2a141c;
+  --chat-active-border: #3d1a27;
+  --chat-bg-radial1: rgba(168, 41, 90, 0.03);
+  --chat-bg-radial2: rgba(139, 34, 70, 0.03);
+  --chat-bg-radial3: rgba(217, 183, 126, 0.015);
+}
 .accent-default {
   --color-background: #e8e4f0;
   --color-card: #e8e4f0;
@@ -2251,4 +2330,129 @@ body:has(.yarl__root) [data-slot="alert-dialog-content"] {
   .unauth-lock-in {
     animation: none;
   }
+}
+
+/* ══════════════════════════════════════════════════════════
+   START-CONVERSATION BACKDROP — drifting accent glows behind the card
+   ══════════════════════════════════════════════════════════ */
+.start-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.start-blob {
+  position: absolute;
+  z-index: -1;
+  border-radius: 9999px;
+  filter: blur(60px);
+  pointer-events: none;
+  background: var(--color-primary);
+}
+.start-blob-a {
+  width: 340px;
+  height: 340px;
+  top: 8%;
+  left: 12%;
+  opacity: 0.14;
+  animation: startDriftA 18s ease-in-out infinite;
+}
+.start-blob-b {
+  width: 280px;
+  height: 280px;
+  bottom: 6%;
+  right: 10%;
+  opacity: 0.11;
+  animation: startDriftB 22s ease-in-out infinite;
+}
+.start-blob-c {
+  width: 200px;
+  height: 200px;
+  top: 55%;
+  left: 45%;
+  opacity: 0.08;
+  animation: startDriftC 26s ease-in-out infinite;
+}
+/* Faint dot grid that slowly slides — gives the empty space some texture. */
+.start-dots {
+  position: absolute;
+  inset: -40px;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(color-mix(in oklab, var(--color-primary) 35%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px;
+  opacity: 0.18;
+  mask-image: radial-gradient(ellipse at center, black 20%, transparent 70%);
+  animation: startDots 30s linear infinite;
+}
+/* Soft ring breathing out from behind the avatar. */
+.start-ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  border: 2px solid var(--color-primary);
+  opacity: 0;
+  animation: startRing 2.8s ease-out infinite;
+  pointer-events: none;
+}
+.start-ring-delay {
+  animation-delay: 1.4s;
+}
+.start-card-in {
+  animation: fadeUpIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.start-wave {
+  display: inline-block;
+  transform-origin: 70% 70%;
+  animation: startWave 2.4s ease-in-out infinite;
+}
+
+@keyframes startDriftA {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(90px, 60px) scale(1.15); }
+}
+@keyframes startDriftB {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(-80px, -70px) scale(1.2); }
+}
+@keyframes startDriftC {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); }
+  33% { transform: translate(-20%, -80%) scale(1.25); }
+  66% { transform: translate(-80%, -30%) scale(0.9); }
+}
+@keyframes startDots {
+  from { transform: translate(0, 0); }
+  to { transform: translate(28px, 28px); }
+}
+@keyframes startRing {
+  0% { transform: scale(1); opacity: 0.45; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+@keyframes startWave {
+  0%, 60%, 100% { transform: rotate(0deg); }
+  10%, 30% { transform: rotate(16deg); }
+  20%, 40% { transform: rotate(-8deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .start-blob,
+  .start-dots,
+  .start-ring,
+  .start-card-in,
+  .start-wave {
+    animation: none;
+  }
+}
+
+/* ══════════════════════════════════════════════════════════
+   TOASTS ABOVE EVERYTHING
+   Sheets and dialogs portal in later and set `pointer-events: none` on <body>
+   while open, which would leave a toast's Undo / Retry unclickable. Keep the
+   toaster on top and its toasts clickable. (Clicks on a toast don't close the
+   panel either — see lib/toast-guard.)
+   ══════════════════════════════════════════════════════════ */
+[data-sonner-toaster] {
+  z-index: 2147483000 !important;
+}
+[data-sonner-toast] {
+  pointer-events: auto;
 }

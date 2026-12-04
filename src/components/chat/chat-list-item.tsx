@@ -1,3 +1,5 @@
+// One row in the sidebar chat list: avatar, name, last-message preview, unread badge,
+// plus a right-click/hover menu (pin, mute, mark read, delete...).
 import React, { useCallback, useEffect, useState } from "react";
 import { Ban, Bell, BellOff, Forward, MailOpen, Pin, Trash2 } from "lucide-react";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
@@ -11,11 +13,13 @@ import { MuteDialog } from "@/components/chat/mute-dialog";
 import { cn } from "@/lib/utils";
 import { Hint } from "@/components/ui/tooltip";
 
+/** Tiny sender avatar in a group's last-message preview; falls back to an initial. */
 function SenderMiniAvatar({ src, name }: { src?: string; name?: string }) {
 
   const [error, setError] = React.useState(false);
   const initial = (name || "?").charAt(0).toUpperCase();
   
+  // New image URL: give it a fresh chance to load.
   useEffect(()=>{
     setError(false);
   },[src])
@@ -40,6 +44,7 @@ function SenderMiniAvatar({ src, name }: { src?: string; name?: string }) {
   );
 }
 
+/** `data` is one talk from the chat list API; handlers act on its talkId. */
 export interface ChatListItemProps {
   data: any;
   isActive: boolean;
@@ -53,6 +58,7 @@ export interface ChatListItemProps {
   onMute?: (talkId: string, isMuted: boolean, muteUntil: string | null) => void;
 }
 
+/** Unmemoized row; exported below as `ChatListItem` with a custom comparator. */
 const ChatListItemInner: React.FC<ChatListItemProps> = ({
   data,
   isActive,
@@ -66,7 +72,13 @@ const ChatListItemInner: React.FC<ChatListItemProps> = ({
 }) => {
   const isPrivate = data.talkType === "PRIVATE";
   const isGroup = data.talkType === "GROUP";
-  const name = isPrivate ? data.receiverName : data.talkName;
+  // Detected by the server flag only — never by receiverId === me.
+  const isSelfChat = data?.isSelfChat === true;
+  const name = isPrivate
+    ? isSelfChat
+      ? `${data.receiverName || "Me"} (You)`
+      : data.receiverName
+    : data.talkName;
   const profile = isPrivate ? data.receiverProfile : data.talkProfile;
   const isSelfLastMessage = data?.lastMessage?.senderChatuserId
     ? String(data.lastMessage.senderChatuserId) === String(chatuserId)
@@ -159,6 +171,11 @@ const ChatListItemInner: React.FC<ChatListItemProps> = ({
       return <span className="capitalize">{lastMsgType.toLowerCase()}</span>;
     }
 
+    // A new self-chat has `lastMessage: {}` until you send yourself something.
+    if (isSelfChat) {
+      return <span className="italic text-muted-foreground/60">Message yourself</span>;
+    }
+
     return null;
   };
 
@@ -186,7 +203,8 @@ const ChatListItemInner: React.FC<ChatListItemProps> = ({
                 src={profile}
                 name={name}
                 size="lg"
-                online={isPrivate ? data.isActive : undefined}
+                // A self-chat has no presence — no online dot.
+                online={isPrivate && !isSelfChat ? data.isActive : undefined}
               />
               {isGroup && data?.lastMessage?.senderChatuserId && (
                 <span className="absolute -bottom-[2px] -right-0.5 rounded-full border-2 border-card">
@@ -323,6 +341,8 @@ const ChatListItemInner: React.FC<ChatListItemProps> = ({
   );
 };
 
+// Re-render only when the row's data, selection or draft changes — callbacks
+// are ignored so a long list doesn't re-render on every parent update.
 function areEqual(prev: ChatListItemProps, next: ChatListItemProps) {
   return (
     prev.data === next.data &&

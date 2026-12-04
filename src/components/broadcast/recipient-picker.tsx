@@ -1,3 +1,4 @@
+// Searchable, paged multi-select for choosing broadcast list recipients.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Search, X } from "lucide-react";
 
@@ -13,6 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
+/** Candidates fetched per page (infinite scroll). */
 const PAGE = 25;
 
 interface RecipientPickerProps {
@@ -44,6 +46,7 @@ export function RecipientPicker({
   const [remaining, setRemaining] = useState<number | null>(null);
   const requestRef = useRef(0);
 
+  // Fetch a page of candidates; offset 0 replaces the list, later offsets append (deduped).
   const load = useCallback(
     async (offset: number) => {
       const req = ++requestRef.current;
@@ -73,6 +76,7 @@ export function RecipientPicker({
     [broadcastlistId, debouncedTerm]
   );
 
+  // Reload from the top whenever the debounced search term (or list) changes.
   useEffect(() => {
     load(0);
   }, [load]);
@@ -81,6 +85,7 @@ export function RecipientPicker({
   const selectedIds = new Set(value.map((v) => v.chatuserId));
   const full = value.length >= capacity;
 
+  // Select/deselect a candidate; people already on the list or picks past capacity are ignored.
   const toggle = (c: Candidate) => {
     if (c.inList) return;
     if (selectedIds.has(c.chatuserId)) {
@@ -91,6 +96,7 @@ export function RecipientPicker({
     onChange([...value, c]);
   };
 
+  // Infinite scroll: load the next page when near the bottom.
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     if (hasMore && !loading && el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
@@ -137,15 +143,14 @@ export function RecipientPicker({
         <span>
           {value.length > 0 ? `${value.length} selected` : "Select people"}
         </span>
-        <span className={cn(full && "font-medium text-amber-600 dark:text-amber-400")}>
-          {full
-            ? "List is full"
-            : `${capacity - value.length} more can be added`}
-        </span>
+        {/* Only speak up at the cap — otherwise further picks would silently do nothing. */}
+        {full && (
+          <span className="font-medium text-amber-600 dark:text-amber-400">List is full</span>
+        )}
       </div>
 
       <div
-        className="h-56 min-h-0 overflow-y-auto rounded-lg border border-border bg-popover"
+        className="min-h-56 flex-1 overflow-y-auto rounded-lg border border-border bg-popover"
         onScroll={onScroll}
       >
         {error && rows.length === 0 ? (

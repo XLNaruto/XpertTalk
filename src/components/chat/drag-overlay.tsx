@@ -1,9 +1,11 @@
+// Full-area "Drop files here" overlay shown while dragging files over a chat.
 import { Upload } from "lucide-react";
 
 interface DragOverlayProps {
   isVisible: boolean;
 }
 
+/** Drop-zone hint rendered over the chat area; renders nothing when not dragging. */
 export function DragOverlay({ isVisible }: DragOverlayProps) {
   if (!isVisible) return null;
 

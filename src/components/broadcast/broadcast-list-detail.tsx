@@ -1,3 +1,4 @@
+// Manage one broadcast list inside the broadcast sheet: rename, search/add/remove members, delete.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -16,6 +17,8 @@ import { toast } from "sonner";
 import {
   deleteBroadcastList,
   LIST_NAME_MAX,
+  listTitle,
+  MIN_MEMBERS,
   renameBroadcastList,
   fetchBroadcastListDetail,
   reasonText,
@@ -25,7 +28,7 @@ import {
   pluralPeople,
 } from "@/lib/broadcast-api";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { useBroadcastStore } from "@/stores/broadcast-store";
+import { subscribeBroadcastSync, useBroadcastStore } from "@/stores/broadcast-store";
 import {
   BroadcastListDialog,
   type ListDialogMode,
@@ -44,6 +47,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { Hint } from "@/components/ui/tooltip";
 
+/** List detail screen (pushed on the sheet's stack); keeps the store's summary row in sync. */
 export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: string }) {
   const pop = useBroadcastStore((s) => s.pop);
   const patchList = useBroadcastStore((s) => s.patchList);
@@ -79,6 +83,7 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
     [broadcastlistId, removeList]
   );
 
+  // Fetch detail + members (filtered by search); stale responses are ignored.
   const load = useCallback(async () => {
     const req = ++requestRef.current;
     setLoading(true);
@@ -90,6 +95,7 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
       setError(null);
       patchList(broadcastlistId, {
         name: result.data.name,
+        displayName: result.data.displayName,
         memberCount: result.data.memberCount,
       });
       return;
@@ -101,16 +107,32 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
     setError(result.message);
   }, [broadcastlistId, debouncedTerm, patchList, gone]);
 
+  // Load on open and whenever the debounced member search changes.
   useEffect(() => {
     load();
   }, [load]);
 
-  const name = detail?.name || summary?.name || "";
+  // Another tab/device (or this one) renamed it or changed its members.
+  useEffect(
+    () =>
+      subscribeBroadcastSync((e) => {
+        if (e.type === "listUpdated" && e.frame.broadcastlistId === broadcastlistId) load();
+      }),
+    [broadcastlistId, load]
+  );
+
+  /** Always the title. The saved name ("" when unnamed) only prefills rename. */
+  const title = listTitle(detail ?? summary);
+  const name = (detail ? detail.name : summary?.name) || "";
   const memberCount = detail?.memberCount ?? summary?.memberCount ?? 0;
   const maxMembers = detail?.maxMembers ?? summary?.maxMembers ?? 256;
   const undeliverable = (detail?.members || []).filter((m) => !m.isDeliverable).length;
+  // A removal can't take a list below the minimum.
+  const canRemove = memberCount > MIN_MEMBERS;
 
+  // Remove one member (after confirm) and update local detail + store count.
   const removeMember = async (m: BroadcastMember) => {
+    if (!canRemove) return;
     setRemoving(m.chatuserId);
     const result = await removeBroadcastMembers(broadcastlistId, [m.chatuserId]);
     setRemoving(null);
@@ -134,10 +156,11 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
 
   const nameDirty = nameDraft !== null && nameDraft.trim() !== name;
 
+  // Inline rename (Enter or Save); errors show under the field.
   const saveName = async () => {
     if (!nameDirty || savingName) return;
+    // Empty clears the name — the title falls back to the members.
     const next = (nameDraft || "").trim();
-    if (!next) return setNameError("Give the list a name.");
     setSavingName(true);
     const result = await renameBroadcastList(broadcastlistId, next);
     setSavingName(false);
@@ -147,19 +170,25 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
       setNameError(result.message);
       return;
     }
-    setDetail((d) => (d ? { ...d, name: next } : d));
-    patchList(broadcastlistId, { name: next });
     setNameDraft(null);
-    toast.success("List renamed");
+    toast.success(next ? "List renamed" : "Name removed");
+    if (next) {
+      setDetail((d) => (d ? { ...d, name: next, displayName: next } : d));
+      patchList(broadcastlistId, { name: next, displayName: next });
+    } else {
+      // The member-derived title is the server's to compute.
+      load();
+    }
   };
 
+  // Delete the list; a 404 counts as success (already gone).
   const doDelete = async () => {
     const result = await deleteBroadcastList(broadcastlistId);
     if (!result.ok && !(result.kind === "rejected" && result.status === 404)) {
       toast.error(result.message);
       return;
     }
-    toast.success(`"${name}" deleted`, { description: "Its past broadcasts stay in History." });
+    toast.success(`"${title}" deleted`, { description: "Its past broadcasts stay in History." });
     removeList(broadcastlistId);
   };
 
@@ -172,7 +201,7 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
         </Button>
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-bold tracking-tight text-foreground">
-            {name || "Broadcast list"}
+            {title}
           </p>
           <p className="text-[11px] text-muted-foreground">
             {memberCount}/{maxMembers} recipients
@@ -187,7 +216,7 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
           <DropdownMenuContent align="end" className="w-44">
             <DropdownMenuItem
               disabled={memberCount >= maxMembers}
-              onClick={() => setDialog({ kind: "add", broadcastlistId, name })}
+              onClick={() => setDialog({ kind: "add", broadcastlistId, title })}
             >
               <UserPlus className="h-4 w-4" /> Add people
             </DropdownMenuItem>
@@ -200,15 +229,15 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
       </div>
 
       {/* List hints — only when there's something worth saying. */}
-      {(memberCount <= 1 || undeliverable > 0) && (
+      {(memberCount < MIN_MEMBERS || undeliverable > 0) && (
         <div className="border-b border-border px-4 py-2">
           {memberCount === 0 ? (
             <p className="text-center text-[11px] text-muted-foreground">
               Add people to start broadcasting.
             </p>
-          ) : memberCount === 1 ? (
+          ) : memberCount < MIN_MEMBERS ? (
             <p className="text-center text-[11px] text-muted-foreground">
-              Add at least 2 people to make the most of a broadcast.
+              A broadcast list needs at least {MIN_MEMBERS} people. Add more to manage it fully.
             </p>
           ) : (
             <p className="text-center text-[11px] text-amber-600 dark:text-amber-400">
@@ -218,15 +247,17 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
         </div>
       )}
 
+      {/* Name field, member search and member list */}
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="px-4 pt-3">
           <label htmlFor="broadcast-rename" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
-            Broadcast name
+            Broadcast name <span className="normal-case tracking-normal font-normal">(optional)</span>
           </label>
           <div className="flex items-center gap-2">
             <Input
               id="broadcast-rename"
               value={nameDraft ?? name}
+              placeholder={detail?.displayName || "Unnamed list"}
               maxLength={LIST_NAME_MAX}
               aria-invalid={!!nameError}
               className="h-9 flex-1"
@@ -271,7 +302,7 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
               variant="outline"
               size="sm"
               disabled={memberCount >= maxMembers}
-              onClick={() => setDialog({ kind: "add", broadcastlistId, name })}
+              onClick={() => setDialog({ kind: "add", broadcastlistId, title })}
             >
               <UserPlus className="h-4 w-4" />
               Add
@@ -302,7 +333,7 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
                 <Button
                   size="sm"
                   className="mt-1 [.dark:not(.accent-black)_&]:text-white"
-                  onClick={() => setDialog({ kind: "add", broadcastlistId, name })}
+                  onClick={() => setDialog({ kind: "add", broadcastlistId, title })}
                 >
                   <UserPlus className="h-4 w-4" />
                   Add people
@@ -316,6 +347,7 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
                   key={m.chatuserId}
                   member={m}
                   removing={removing === m.chatuserId}
+                  canRemove={canRemove}
                   onRemove={() => setConfirmRemove(m)}
                 />
               ))}
@@ -343,7 +375,7 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
-        title={`Delete "${name}"?`}
+        title={`Delete "${title}"?`}
         description="The list goes away, but everything already sent stays in each person's chat and in your broadcast history."
         confirmText="Delete"
         onConfirm={doDelete}
@@ -352,13 +384,16 @@ export function BroadcastListDetailView({ broadcastlistId }: { broadcastlistId: 
   );
 }
 
+/** One recipient with a hover remove button (disabled at the minimum list size). */
 function MemberRow({
   member,
   removing,
+  canRemove,
   onRemove,
 }: {
   member: BroadcastMember;
   removing: boolean;
+  canRemove: boolean;
   onRemove: () => void;
 }) {
   // Undeliverable members stay visible, greyed, with the reason — never hidden.
@@ -384,13 +419,20 @@ function MemberRow({
           <p className="truncate text-[11px] text-amber-600 dark:text-amber-400">{reason}</p>
         )}
       </div>
-      <Hint label={`Remove ${member.name}`} className="shrink-0">
+      <Hint
+        label={
+          canRemove
+            ? `Remove ${member.name}`
+            : `A list needs at least ${MIN_MEMBERS} people`
+        }
+        className="shrink-0"
+      >
         <Button
           variant="ghost"
           size="icon-xs"
           className="shrink-0 text-muted-foreground opacity-100 hover:bg-destructive/10 hover:text-destructive sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
           aria-label={`Remove ${member.name}`}
-          disabled={removing}
+          disabled={removing || !canRemove}
           onClick={onRemove}
         >
           {removing ? <Loader2 className="animate-spin" /> : <UserMinus />}

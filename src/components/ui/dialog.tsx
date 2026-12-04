@@ -1,10 +1,12 @@
 "use client"
 
+// shadcn/ui Dialog primitives (Radix-based). Customized: clicks on toasts don't close the dialog.
 import * as React from "react"
 import { XIcon } from "lucide-react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { ignoreToastInteractions } from "@/lib/toast-guard"
 import { Button } from "@/components/ui/button"
 
 function Dialog({
@@ -51,6 +53,7 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -65,6 +68,8 @@ function DialogContent({
           className
         )}
         {...props}
+        // Custom: treat clicks on a Sonner toast as "inside" so Undo/Retry don't dismiss the dialog.
+        onInteractOutside={ignoreToastInteractions(onInteractOutside)}
       >
         {children}
         {showCloseButton && (

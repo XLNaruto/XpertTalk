@@ -25,6 +25,7 @@ export function OfflineOverlay() {
 
   if (!visible) return null;
 
+  // "Try again": full page reload to rebuild socket + data state.
   const handleRetry = () => {
     setRetrying(true);
     // Give the spinner a beat, then reload to re-establish sockets/queries.

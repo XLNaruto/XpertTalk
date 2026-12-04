@@ -5,6 +5,7 @@ import { format, isAfter } from "date-fns";
 // offers the toggle. `POST /chat/talk/mute` is admin-only — an employee build
 // gets 400 "Access denied", so the UI is gated on the build's user type.
 
+/** The mute fields a talk object carries. */
 export interface MuteState {
   isMuted?: boolean;
   muteUntil?: string | null;

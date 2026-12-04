@@ -1,8 +1,11 @@
+// Payload/cookie obfuscation shared with the backend. Gotcha: this is a simple
+// XOR-with-key + Base64 scheme, not real cryptography — don't store secrets with it.
 import CryptoJS from "crypto-js";
 import { getCookie, setCookie, setCookieForOneYear } from "./cookie";
 
 const Securitykey = import.meta.env.VITE_APP_ENCRYPT_KEY || "";
 
+/** Encryption level (sent as the `elevel` header) → whether object keys and/or values are encrypted. */
 export const eLevel: any = {
   0: { key: false, value: false },
   1: { key: false, value: true },
@@ -10,6 +13,7 @@ export const eLevel: any = {
   3: { key: true, value: false },
 };
 
+/** XOR a string with the env key, then Base64-encode it. */
 export const encrypt = (text: any) => {
   let encrypted = "";
   for (let i = 0; i < text.length; i++) {
@@ -20,6 +24,7 @@ export const encrypt = (text: any) => {
   return CryptoJS.enc.Base64.stringify(CryptoJS.enc.Latin1.parse(encrypted));
 };
 
+/** Reverse of `encrypt`: Base64-decode, then XOR with the env key. */
 export const decrypt = (encryptedText: any) => {
   const decoded = CryptoJS.enc.Base64.parse(encryptedText).toString(
     CryptoJS.enc.Latin1
@@ -33,6 +38,7 @@ export const decrypt = (encryptedText: any) => {
   return decrypted;
 };
 
+/** Recursively encrypt an object's keys/values per `keyLevel`. Only strings (and Dates) get encrypted. */
 export const encryptObject = (obj: any, keyLevel: any) => {
   const encryptedObject: any = {};
   const isKeyEncrypted = keyLevel["key"];
@@ -60,6 +66,7 @@ export const encryptObject = (obj: any, keyLevel: any) => {
   return encryptedObject;
 };
 
+/** Array version of encryptObject (handles nested arrays). */
 export const encryptArrayOfObjects = (arr: any, keyLevel: any) => {
   return arr.map((item: any) => {
     if (Array.isArray(item)) {
@@ -74,6 +81,7 @@ export const encryptArrayOfObjects = (arr: any, keyLevel: any) => {
   });
 };
 
+/** Recursively decrypt an API response object per `keyLevel`. */
 export const decryptObject = (obj: any, keyLevel: any) => {
   const decryptedObject: any = {};
   const isKeyEncrypted = keyLevel["key"];
@@ -95,6 +103,7 @@ export const decryptObject = (obj: any, keyLevel: any) => {
   return decryptedObject;
 };
 
+/** Array version of decryptObject. */
 export const decryptArrayOfObjects = (arr: any, keyLevel: any) => {
   return arr.map((item: any) => {
     if (Array.isArray(item)) {
@@ -109,16 +118,19 @@ export const decryptArrayOfObjects = (arr: any, keyLevel: any) => {
   });
 };
 
+/** JSON-stringify any value and encrypt it into one string. */
 export const encryptState = (data: any) => {
   const jsonString = JSON.stringify(data);
   return encrypt(jsonString);
 };
 
+/** Decrypt and JSON.parse — throws on bad input. */
 export const decryptState = (data: any) => {
   const decryptedText = decrypt(data);
   return JSON.parse(decryptedText);
 };
 
+/** Encrypt data for use in a URL param (URI-encoded). Returns undefined on error. */
 export const encryptUrlData = (data: Object) => {
   try {
     return encodeURIComponent(encryptState(data));
@@ -128,6 +140,7 @@ export const encryptUrlData = (data: Object) => {
   }
 };
 
+/** Reverse of encryptUrlData; returns {} on missing or bad data. */
 export const decryptUrlData = (data: any) => {
   try {
     return data ? decryptState(decodeURIComponent(data)) : {};
@@ -137,18 +150,21 @@ export const decryptUrlData = (data: any) => {
   }
 };
 
+/** Read a cookie whose name AND value are encrypted; returns the plain value (e.g. "token"). */
 export const getEncodedCookie = (key: any) => {
   const encryptedKey = encodeURIComponent(encrypt(key));
   const cookie = getCookie(encryptedKey);
   return cookie && decrypt(cookie);
 };
 
+/** Same lookup as getEncodedCookie but returns the still-encrypted value. */
 export const getEncryptedCookieValue = (key: any) => {
   const encryptedKey = encodeURIComponent(encrypt(key));
   const cookie = getCookie(encryptedKey);
   return cookie && cookie;
 };
 
+/** Return the value, or "" when it is empty/null/undefined. */
 export const checkValue = (value: any) => {
   if (value != "" && value != null && value != undefined) {
     return value;
@@ -157,6 +173,7 @@ export const checkValue = (value: any) => {
   }
 };
 
+/** Session cookie with encrypted name and value; objects are JSON-stringified first. */
 export const setEncodedCookie = (key: any, value: any) => {
   let formattedValue;
   switch (typeof value) {
@@ -173,6 +190,7 @@ export const setEncodedCookie = (key: any, value: any) => {
   setCookie(encrypt(key), encrypt(formattedValue), {});
 };
 
+/** Same as setEncodedCookie but persists for one year. */
 export const setEncodedCookieOneYear = (key: any, value: any) => {
   let formattedValue;
   switch (typeof value) {

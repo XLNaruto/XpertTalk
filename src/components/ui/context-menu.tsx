@@ -1,3 +1,4 @@
+// shadcn/ui ContextMenu primitives (Radix-based) for right-click menus.
 import * as React from "react"
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui"

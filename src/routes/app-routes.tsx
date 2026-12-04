@@ -1,3 +1,4 @@
+// Top-level router: /auth (login), /chats (main app), /logout, /unauthorized.
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "@/providers/auth-provider";
 import { PrivateRoutes } from "@/routes/private-routes";
@@ -7,6 +8,7 @@ import UnauthorizedPage from "@/pages/unauthorized-page";
 import { clearCookies } from "@/lib/cookie";
 import { useEffect } from "react";
 
+// Visiting /logout clears the session and bounces to the login page.
 function LogoutPage() {
   const { logout } = useAuth();
   logout();
@@ -14,13 +16,16 @@ function LogoutPage() {
   return <Navigate to="/auth" replace />;
 }
 
+/** App routes; logged-in users are redirected away from /auth and /unauthorized to /chats. */
 export default function AppRoutes() {
   const { auth } = useAuth();
 
   const { BASE_URL } = import.meta.env;
 
+  // Gotcha: silences ALL console output app-wide (including dev). Comment out while debugging.
   console.log = console.warn = console.error = () => {};
 
+  // Basic anti-inspection: block right-click, devtools, view-source and print shortcuts.
   useEffect(() => {
     // Disable context menu (right-click)
     const handleContextMenu = (event: any) => {

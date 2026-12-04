@@ -1,3 +1,4 @@
+// shadcn/ui Label primitive (Radix-based).
 import * as React from "react"
 import { Label as LabelPrimitive } from "radix-ui"
 

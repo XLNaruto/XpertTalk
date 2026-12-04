@@ -1,3 +1,4 @@
+// Dialog showing who voted for each poll option, with per-option filter chips.
 import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { AlertTriangle, Loader2 } from "lucide-react";
@@ -45,6 +46,7 @@ function ChipCount({ value, active }: { value: number; active: boolean }) {
   );
 }
 
+// Format a vote timestamp like "3 Dec, 4:05 PM"; empty for missing/invalid.
 function votedAtLabel(value?: string): string {
   if (!value) return "";
   const date = new Date(value);
@@ -89,6 +91,7 @@ export function PollVotersDialog({
   );
 }
 
+/** Dialog content: option chips + voter list, fetching extra pages only when truncated. */
 function VotersBody({
   messageId,
   poll,
@@ -117,6 +120,7 @@ function VotersBody({
   // Re-sweep when the tally actually moves while the modal is open.
   const revision = poll.revision;
 
+  // Page through the full voter list from the API when inline data is truncated.
   useEffect(() => {
     if (!truncated) return;
 

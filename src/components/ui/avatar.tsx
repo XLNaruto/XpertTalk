@@ -1,3 +1,4 @@
+// shadcn/ui Avatar primitive (Radix-based). App code usually goes through shared/user-avatar.
 import * as React from "react"
 import { Avatar as AvatarPrimitive } from "radix-ui"
 

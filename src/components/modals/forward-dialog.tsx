@@ -1,3 +1,4 @@
+// "Forward to..." dialog: pick one or more chats and re-send messages (or single album items) to them.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search, X, Loader2, Check } from "lucide-react";
 import { toast } from "sonner";
@@ -35,6 +36,7 @@ interface ForwardDialogProps {
   onForwarded?: () => void;
 }
 
+/** Chat picker grid + Send; forwards over short-lived per-talk sockets. */
 export function ForwardDialog({
   open,
   onOpenChange,
@@ -60,6 +62,7 @@ export function ForwardDialog({
     fetchUserList();
   }, [open]);
 
+  // Load all of the user's chats (private + group) as forward targets.
   const fetchUserList = async () => {
     setFetching(true);
     const response: any = await getData(

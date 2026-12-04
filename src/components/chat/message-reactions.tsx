@@ -1,7 +1,9 @@
+// Emoji reaction pills displayed under a message bubble.
 import React, { useMemo } from "react";
 import { Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+/** One user's reaction as stored on the message (one row per user). */
 interface Reaction {
   chatuserId: string;
   userName: string;
@@ -16,14 +18,17 @@ interface MessageReactionsProps {
   onShowDetails: () => void;
 }
 
+// Distinct emojis shown before collapsing the rest into a "+N" pill.
 const MAX_VISIBLE_EMOJIS = 5;
 
+/** Groups reactions by emoji; clicking a pill toggles your reaction, "+N" opens details. */
 export const MessageReactions: React.FC<MessageReactionsProps> = ({
   reactions,
   currentUserId,
   onReactionClick,
   onShowDetails,
 }) => {
+  // Collapse per-user rows into { emoji, count, did-I-react } groups.
   const grouped = useMemo(() => {
     const map = new Map<string, { emoji: string; count: number; hasCurrentUser: boolean }>();
     for (const r of reactions) {

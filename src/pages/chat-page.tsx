@@ -1,3 +1,5 @@
+// Main chat page (route: /chats). InitChat wires URL/notification deep links and
+// push setup into the stores; ChatLayout renders the actual UI.
 import { useEffect, useState } from "react";
 import { useChatStore } from "@/stores/chat-store";
 import { useUserListStore } from "@/stores/user-list-store";
@@ -11,6 +13,7 @@ import {
 import { apiHeader, postData } from "@/lib/api-helper";
 import logger from "@/lib/logger";
 import { useEventsStore } from "@/stores/events-store";
+import { useRemindersStore } from "@/stores/reminders-store";
 import { toast } from "sonner";
 import { Bell, X } from "lucide-react";
 
@@ -54,6 +57,11 @@ function eventIdOf(data: any): string {
   return String(data?.event_id || data?.eventId || "");
 }
 
+/**
+ * Headless setup component: syncs the active chat from URL/deep links, registers
+ * the FCM token, handles foreground pushes and window focus. Renders only the
+ * "enable notifications" banner.
+ */
 function InitChat() {
   const setActiveChat = useChatStore((s) => s.setActiveChat);
   const setDeepLinkMessageId = useChatStore((s) => s.setDeepLinkMessageId);
@@ -179,6 +187,9 @@ function InitChat() {
       (item: any) => item.talkId === talkIdState
     );
     if (matched) {
+      // The list row is the source of truth for the self-chat flag — this
+      // covers a URL reload or deep link, which don't carry it.
+      setActiveChat({ isSelfChat: !!matched.isSelfChat });
       if (matched.talkType === "PRIVATE") {
         setActiveChat({ receiverProfile: matched.receiverProfile });
       }
@@ -190,6 +201,7 @@ function InitChat() {
 
   // ── Firebase notification setup ──
 
+  // POST auth/fcm/save — register this browser's push token with the backend.
   const addFCMToken = async (token: string) => {
     const response: any = await postData(
       "auth/fcm/save",
@@ -223,6 +235,7 @@ function InitChat() {
       )
     );
 
+  // Lazy-load Firebase and ask it for this device's push token.
   const generateFCMToken = async (swReady: ServiceWorkerRegistration) => {
     const { messaging } = await import("@/lib/firebase");
     const { getToken } = await import("firebase/messaging");
@@ -233,6 +246,7 @@ function InitChat() {
     });
   };
 
+  // Full flow: wait for the service worker, get a token (with IDB self-heal), then save it.
   const saveFCM = async () => {
     try {
       logger.debug("saveFCM: starting...");
@@ -275,6 +289,7 @@ function InitChat() {
     }
   };
 
+  // On mount: register push if already allowed, else show the banner; react to later permission changes.
   useEffect(() => {
     if (typeof Notification === "undefined") return;
     if (Notification.permission === "granted") {
@@ -327,6 +342,28 @@ function InitChat() {
             return;
           }
 
+          // A message reminder fired. The `/contact` socket usually delivers
+          // `messageReminderDue` too — announceDue shows it once per id.
+          if (payload.data?.notificationType === "MESSAGE_REMINDER") {
+            const d = payload.data;
+            useRemindersStore.getState().announceDue({
+              messagereminderId: d.messagereminderId,
+              title: payload.notification?.title || d.title,
+              body: payload.notification?.body || d.body,
+              target: d.talkId
+                ? {
+                    talkId: d.talkId,
+                    talkType: d.talkType,
+                    chatuserId: d.receiverId || null,
+                    userType: d.receiverType || null,
+                    name: d.talkName || d.receiverName || "",
+                    messageId: d.messageId || null,
+                  }
+                : undefined,
+            });
+            return;
+          }
+
           if (data.title || data.body) {
             logger.debug(`${data.title || "New Message"}: ${data.body || ""}`);
           }
@@ -363,7 +400,7 @@ function InitChat() {
         isActive: d.isActive || false,
         isGroupAdmin: d.isGroupAdmin || false,
       };
-      setActiveChat(chat);
+      setActiveChat({ ...chat, isSelfChat: !!d.isSelfChat });
       if (d.messageId) setDeepLinkMessageId(String(d.messageId));
       // Sync the URL to the selected chat. Because URL params are now read via
       // useLocation, this re-runs the hydration effects with the correct chat
@@ -403,6 +440,7 @@ function InitChat() {
     };
   }, []);
 
+  // Banner "Enable" button: prompt for permission and register push if granted.
   const handleEnableNotifications = async () => {
     const permission = await Notification.requestPermission();
     if (permission === "granted") {
@@ -437,6 +475,7 @@ function InitChat() {
   ) : null;
 }
 
+/** /chats route: invisible init logic + the chat layout. */
 export default function ChatPage() {
   return (
     <>

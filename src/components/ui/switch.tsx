@@ -1,3 +1,4 @@
+// shadcn/ui Switch toggle primitive (Radix-based).
 import * as React from "react"
 import { Switch as SwitchPrimitive } from "radix-ui"
 

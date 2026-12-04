@@ -15,6 +15,7 @@ import { apiHeader, getData, postData } from "@/lib/api-helper";
 export type EventStatus = "scheduled" | "cancelled" | "completed";
 export type UserType = "ADMIN" | "EMPLOYEE";
 
+/** One invited person on an event. */
 export interface EventParticipant {
   /** UUID of the membership row — not the user. */
   id: string;
@@ -31,6 +32,7 @@ export interface EventParticipant {
   status: string;
 }
 
+/** An event exactly as the server returns it (list, detail and every write). */
 export interface EventRecord {
   id: string;
   clientEventId: string;
@@ -65,6 +67,7 @@ export interface ParticipantInput {
   userType?: string;
 }
 
+/** Body for chat/event/create; `clientEventId` is the idempotency key. */
 export interface CreateEventInput {
   clientEventId: string;
   title: string;
@@ -76,6 +79,7 @@ export interface CreateEventInput {
   participants: ParticipantInput[];
 }
 
+/** Body for chat/event/update (full replacement). */
 export interface UpdateEventInput extends CreateEventInput {
   id: string;
   /** The `updatedAt` this copy was loaded with — optimistic concurrency. */
@@ -94,6 +98,7 @@ export interface PickableUser {
 
 // ── Result envelope ─────────────────────────────────────────────────
 
+// Local copy of the envelope types; unlike lib/envelope.ts, a 5xx inside the body counts as `rejected` here.
 export interface ApiOk<T> {
   ok: true;
   data: T;
@@ -177,6 +182,7 @@ export async function fetchEventDetail(id: string): Promise<ApiResult<EventRecor
   return toResult<EventRecord>(res);
 }
 
+/** POST chat/event/create — returns the new event. Safe to retry with the same clientEventId. */
 export async function createEvent(
   input: CreateEventInput
 ): Promise<ApiResult<EventRecord>> {
@@ -205,6 +211,7 @@ export async function cancelEvent(
   return toResult<EventRecord>(res);
 }
 
+/** POST chat/event/participant/add — invites more users; returns the updated event. */
 export async function addParticipants(
   id: string,
   participants: ParticipantInput[]

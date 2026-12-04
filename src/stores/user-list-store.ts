@@ -1,14 +1,21 @@
+// Sidebar talk list (all private + group chats) plus presence and mute updates.
 import { create } from 'zustand';
 import { apiHeader, getData, postData } from '@/lib/api-helper';
 import logger from '@/lib/logger';
 
 interface UserListStore {
+  /** Talks shown in the sidebar, as returned by `chat/talk/list`. */
   userList: any[];
+  /** The talk row currently selected (defaults to the first talk after load). */
   receiverData: any;
+  /** True until the first talk list fetch finishes. */
   isLoading: boolean;
+  /** Replace the list, or update it from the previous value (like React setState). */
   setUserList: (listOrUpdater: any[] | ((prev: any[]) => any[])) => void;
   setReceiverData: (data: any) => void;
+  /** Fetch the talk list from the server and store it. */
   getUserList: () => Promise<void>;
+  /** Fetch the talk list and return the single talk matching `talkId` (does not store it). */
   getUserProfile: (talkId: string) => Promise<any | null>;
   /**
    * Mute or unmute a talk. Lives in the store so the sidebar and the chat
@@ -16,11 +23,13 @@ interface UserListStore {
    * when the server refuses (mute is admin-only), after rolling the row back.
    */
   toggleMute: (talkId: string, isMuted: boolean, muteUntil?: string | null) => Promise<boolean>;
+  /** Apply online/offline updates from the socket to private-chat rows (no-op if nothing changed). */
   applyPresence: (statuses: { chatuserId: number | string; isActive: boolean }[]) => void;
 }
 
 // userStage removed — endpoints now use common prefix
 
+/** Global talk-list store used by the sidebar, chat header and socket handlers. */
 export const useUserListStore = create<UserListStore>((set, get) => ({
   userList: [],
   receiverData: {},

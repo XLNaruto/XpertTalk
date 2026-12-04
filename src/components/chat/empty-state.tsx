@@ -1,5 +1,7 @@
+// Placeholder for the main pane when no chat is selected (desktop only).
 import { MessageSquare, Sparkles } from "lucide-react";
 
+/** "Select a conversation" screen shown in place of the chat area. */
 export function EmptyState() {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-6 chat-bg">

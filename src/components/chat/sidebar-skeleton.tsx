@@ -1,5 +1,7 @@
+// Loading placeholder for the chat sidebar.
 import { Skeleton } from "@/components/ui/skeleton";
 
+/** Mimics the sidebar layout (header, search, chat rows, user bar) while chats load. */
 export function SidebarSkeleton() {
   return (
     <div className="flex h-full w-full flex-col overflow-hidden border-r border-border/50 bg-sidebar-background">

@@ -1,3 +1,4 @@
+// Create/edit event side sheet: title, date+time, reminders per day, participants; validates then saves via the events store.
 import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -15,22 +16,24 @@ import { ParticipantPicker } from "@/components/events/participant-picker";
 import type { SelectedUser } from "@/lib/event-users";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DatePicker } from "@/components/ui/date-picker";
 import { TimePicker, type TimeValue } from "@/components/ui/time-picker";
 import { cn } from "@/lib/utils";
 
+// Title limit (matches server) and allowed reminders-per-day options.
 const TITLE_MAX = 120;
 const REMINDER_CHOICES = [1, 2, 3] as const;
 
+/** Validation messages keyed by form field. */
 interface FieldErrors {
   title?: string;
   date?: string;
@@ -80,14 +83,17 @@ export function EventFormDialog({
   const [submitting, setSubmitting] = useState(false);
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
-      <DialogContent className="max-h-[90vh] gap-4 overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{event ? "Edit event" : "New event"}</DialogTitle>
-          <DialogDescription>
+    <Sheet open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
+      <SheetContent
+        side="right"
+        className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-md"
+      >
+        <SheetHeader className="border-b border-border/50 px-5 py-4">
+          <SheetTitle className="text-base">{event ? "Edit event" : "New event"}</SheetTitle>
+          <SheetDescription>
             Everyone invited gets reminder notifications before it starts.
-          </DialogDescription>
-        </DialogHeader>
+          </SheetDescription>
+        </SheetHeader>
         {open && (
           <EventForm
             key={event?.id || "new"}
@@ -97,11 +103,12 @@ export function EventFormDialog({
             onDone={() => onOpenChange(false)}
           />
         )}
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   );
 }
 
+// The actual form; remounted per event (keyed) so initial state comes from `event`.
 function EventForm({
   event,
   submitting,
@@ -191,6 +198,7 @@ function EventForm({
     }
   };
 
+  // Validate locally, build the UTC payload, create/update, then route errors (transport -> retry, 409 -> conflict, else field).
   const submit = async () => {
     setRetryable(false);
 
@@ -274,6 +282,8 @@ function EventForm({
 
   return (
     <>
+      {/* Fields scroll; the footer stays pinned to the bottom of the panel. */}
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
       {conflict && (
         <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-300">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -317,6 +327,7 @@ function EventForm({
           />
           <TimePicker
             value={time}
+            date={day}
             invalid={!!errors.time}
             onChange={(next) => {
               setTime(next);
@@ -369,7 +380,9 @@ function EventForm({
         <p className="text-xs font-medium text-destructive">{errors.form}</p>
       )}
 
-      <DialogFooter>
+      </div>
+
+      <SheetFooter className="mt-0 flex-row justify-end border-t border-border/50 px-5 py-3">
         <Button variant="outline" onClick={onDone} disabled={submitting}>
           Cancel
         </Button>
@@ -387,11 +400,12 @@ function EventForm({
               ? "Save changes"
               : "Create event"}
         </Button>
-      </DialogFooter>
+      </SheetFooter>
     </>
   );
 }
 
+// Red helper text under a field; renders nothing when there's no message.
 function FieldError({ message }: { message?: string }) {
   if (!message) return null;
   return <p className="text-xs font-medium text-destructive">{message}</p>;

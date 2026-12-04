@@ -1,17 +1,36 @@
-import React from "react";
-import { Check, Lock, Loader2, Users } from "lucide-react";
+// Message bubble for a poll: question, votable options with live tallies, voters.
+import React, { useEffect, useState } from "react";
+import { format, formatDistanceToNowStrict, isSameDay } from "date-fns";
+import {
+  AlertCircle,
+  CalendarClock,
+  Check,
+  ClipboardList,
+  Clock,
+  EyeOff,
+  Lock,
+  Loader2,
+  Users,
+} from "lucide-react";
 import { BiPoll } from "react-icons/bi";
 import { cn } from "@/lib/utils";
 import {
+  describeAudience,
+  inAudienceOf,
   myVotesOf,
   nextSelection,
   optionPercent,
+  pollAcceptsVotes,
+  pollAnswerRequired,
+  pollIsEffectivelyClosed,
+  pollIsStarted,
   pollShowsResults,
   sortedOptions,
   type Poll,
   type PollOption,
 } from "@/lib/polls";
 import { Hint } from "@/components/ui/tooltip";
+import { useMandatoryPollsStore } from "@/stores/mandatory-polls-store";
 
 interface PollBubbleProps {
   messageId: string;
@@ -27,6 +46,31 @@ interface PollBubbleProps {
   onOpenVoters: (optionId: string | null) => void;
   /** The bubble's own timestamp row, rendered under the footer. */
   timestamp?: React.ReactNode;
+  /** Mandatory poll: creator / super admin may open "View responses". */
+  canViewResponses?: boolean;
+  onOpenResponses?: () => void;
+}
+
+/** "3:30 PM" today, "Fri 4 Dec, 3:30 PM" otherwise. */
+function formatWhen(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return isSameDay(d, new Date()) ? format(d, "h:mm a") : format(d, "EEE d MMM, h:mm a");
+}
+
+/**
+ * Re-render on a slow tick while a poll has a time that matters (an end time
+ * that hasn't passed) — the "closes in" label and the local close follow it.
+ * Display only: poll STATE still comes from the server.
+ */
+function useNow(active: boolean, intervalMs = 30_000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const id = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(id);
+  }, [active, intervalMs]);
+  return now;
 }
 
 /** At most three faces inline; the rest live behind "View votes". */
@@ -63,6 +107,7 @@ function MiniAvatar({
   );
 }
 
+/** Renders a poll message; voting/closing are delegated to the parent via callbacks. */
 export function PollBubble({
   messageId,
   poll,
@@ -73,12 +118,25 @@ export function PollBubble({
   closing,
   onOpenVoters,
   timestamp,
+  canViewResponses = false,
+  onOpenResponses,
 }: PollBubbleProps) {
   const options = sortedOptions(poll);
   const myVotes = myVotesOf(poll);
-  const isClosed = !!poll.isClosed;
+  const memberNames = useMandatoryPollsStore((s) => s.memberNames);
+  const ticking = !!poll.expiresAt && !poll.isClosed;
+  const now = useNow(ticking);
+  // Past `expiresAt` on our clock counts as closed — the server already
+  // rejects votes then, and its closing `pollUpdated` follows within ~30s.
+  const isClosed = pollIsEffectivelyClosed(poll, now);
+  const isStarted = pollIsStarted(poll);
+  const inAudience = inAudienceOf(poll);
+  const notForMe = inAudience === false;
+  const mustAnswer = pollAnswerRequired(poll, now);
+  const audienceText = describeAudience(poll.audience, (id) => memberNames[id]);
   // Selection mode hands every click to the checkbox, so voting is off then.
-  const canVote = !isClosed && !isSelectionMode;
+  // NOT started waits for the server's `isStarted`, never our own clock.
+  const canVote = pollAcceptsVotes(poll, now) && !isSelectionMode;
   const voterCount = poll.voterCount || 0;
 
   // `isSender` on a poll message IS the poll's creator.
@@ -99,9 +157,13 @@ export function PollBubble({
   // result sheet. Ties are all highlighted.
   const topCount = options.reduce((max, o) => Math.max(max, o.voteCount || 0), 0);
 
+  // Toggle this option in the user's selection (single- or multi-choice) and submit.
   const handleOptionClick = (option: PollOption) => {
     if (!canVote) return;
-    onVote(messageId, poll, nextSelection(poll, option.optionId));
+    // `null` = the last pick of an answered mandatory poll — it can be
+    // changed, never removed.
+    const next = nextSelection(poll, option.optionId);
+    if (next) onVote(messageId, poll, next);
   };
 
   // The sent bubble is a saturated gradient with white text; the received one is
@@ -128,16 +190,26 @@ export function PollBubble({
           {/* One meta line, instead of a hint above the options and a total
               below them. */}
           <p className={cn("mt-[3px] text-[11px] leading-none", muted)}>
+            {/* No "closed by": an auto-closed poll (everyone voted) has no
+                closer, so the closed state never names one. */}
             {isClosed
-              ? "Final results"
-              : poll.allowMultiple
-                ? "Select one or more"
-                : "Select one"}
-            <span className="px-1">·</span>
-            {/* The total is a result too — it would leak the turnout. */}
-            {showResults
-              ? `${voterCount} ${voterCount === 1 ? "vote" : "votes"}`
-              : "Vote to see results"}
+              ? "Poll closed"
+              : !isStarted
+                ? "Not open yet"
+                : notForMe
+                  ? "View only"
+                  : poll.allowMultiple
+                    ? "Select one or more"
+                    : "Select one"}
+            {isStarted && (
+              <>
+                <span className="px-1">·</span>
+                {/* The total is a result too — it would leak the turnout. */}
+                {showResults
+                  ? `${voterCount} ${voterCount === 1 ? "vote" : "votes"}`
+                  : "Vote to see results"}
+              </>
+            )}
           </p>
         </div>
 
@@ -152,6 +224,71 @@ export function PollBubble({
           </span>
         )}
       </div>
+
+      {/* ── Mandatory / schedule / audience chips ── */}
+      {(poll.isMandatory || mustAnswer || audienceText ||
+        (!isStarted && poll.startsAt) ||
+        (isStarted && !isClosed && poll.expiresAt)) && (
+        <div className="mt-2 flex flex-wrap items-center gap-1 px-0.5">
+          {mustAnswer ? (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[10px] font-bold",
+                isSender
+                  ? "bg-white text-primary"
+                  : "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+              )}
+            >
+              <AlertCircle className="h-3 w-3" /> You must answer
+            </span>
+          ) : (
+            poll.isMandatory && (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[10px] font-semibold",
+                  isSender ? "bg-white/20 text-white" : "bg-primary/12 text-primary"
+                )}
+              >
+                <AlertCircle className="h-3 w-3" /> Mandatory
+              </span>
+            )
+          )}
+          {!isStarted && poll.startsAt && (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[10px] font-medium",
+                isSender ? "bg-white/15 text-white" : "bg-foreground/[0.06] text-foreground/80"
+              )}
+            >
+              <CalendarClock className="h-3 w-3" /> Opens {formatWhen(poll.startsAt)}
+            </span>
+          )}
+          {isStarted && !isClosed && poll.expiresAt && (
+            <Hint label={`Closes ${formatWhen(poll.expiresAt)}`}>
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[10px] font-medium",
+                  isSender ? "bg-white/15 text-white" : "bg-foreground/[0.06] text-foreground/80"
+                )}
+              >
+                <Clock className="h-3 w-3" /> Closes{" "}
+                {formatDistanceToNowStrict(new Date(poll.expiresAt), { addSuffix: true })}
+              </span>
+            </Hint>
+          )}
+          {audienceText && (
+            <span
+              className={cn(
+                "inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2 py-[3px] text-[10px] font-medium",
+                isSender ? "bg-white/15 text-white" : "bg-foreground/[0.06] text-foreground/80"
+              )}
+            >
+              <Users className="h-3 w-3 shrink-0" />
+              <span className="truncate">For: {audienceText}</span>
+            </span>
+          )}
+        </div>
+      )}
 
       {/* ── Options. Each row IS its own bar: the fill grows behind the label,
              so the result reads with no separate line of chrome. Order is
@@ -300,9 +437,29 @@ export function PollBubble({
         })}
       </div>
 
+      {notForMe && !isClosed && (
+        <p className={cn("mt-2 flex items-center gap-1.5 px-0.5 text-[11px]", muted)}>
+          <EyeOff className="h-3 w-3" /> This poll isn't for you
+        </p>
+      )}
+
       {/* ── Actions ── */}
-      {(canViewVotes || canClose) && (
-        <div className="mt-2 flex items-center gap-1.5">
+      {(canViewVotes || canClose || (canViewResponses && poll.isMandatory)) && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {canViewResponses && poll.isMandatory && onOpenResponses && (
+            <button
+              type="button"
+              onClick={onOpenResponses}
+              className={cn(
+                "flex flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 text-[11.5px] font-semibold transition-colors",
+                isSender
+                  ? "bg-white/[0.14] text-white hover:bg-white/25"
+                  : "bg-primary/10 text-primary hover:bg-primary/15"
+              )}
+            >
+              <ClipboardList className="h-3.5 w-3.5" /> Responses
+            </button>
+          )}
           {canViewVotes && (
             <button
               type="button"

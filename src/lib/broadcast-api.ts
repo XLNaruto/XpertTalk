@@ -11,21 +11,30 @@
  *  - unlike the rest of chat, these responses carry real JSON `null`s.
  */
 import { apiHeader, getData, postData } from "@/lib/api-helper";
-import { format, isToday, isYesterday } from "date-fns";
 import { parseServerDate } from "@/lib/event-reminders";
+import { formatDayTime } from "@/lib/message-formatters";
+import type { Socket } from "socket.io-client";
+import { getBroadcastTalkSocket } from "@/hooks/use-broadcast-socket";
 
 // ── Limits (mirrored from the server) ───────────────────────────────
 
 export const LIST_NAME_MAX = 200;
 export const MAX_MEMBERS = 256;
+/** Create needs this many people; a removal can't go below it. */
+export const MIN_MEMBERS = 2;
 export const MAX_ATTACHMENTS = 10;
 export const MESSAGE_TEXT_MAX = 5000;
 
 // ── Models ──────────────────────────────────────────────────────────
 
+/** Overall outcome of one broadcast (PENDING = still fanning out). */
 export type BroadcastStatus = "SENT" | "PARTIAL" | "FAILED" | "PENDING";
+/** Outcome for a single recipient. */
 export type DeliveryStatus = "SENT" | "SKIPPED" | "FAILED" | "PENDING";
+/** Report filter. `READ` is a subset of `SENT` — those rows still say SENT. */
+export type ReportFilter = DeliveryStatus | "READ";
 export type BroadcastMessageType = "TEXT" | "IMAGE" | "VIDEO" | "AUDIO" | "DOCUMENT";
+/** Why a person was skipped on send or on add/remove; see REASON_COPY for UI text. */
 export type SkipReason =
   | "ACCOUNT_INACTIVE"
   | "ACCOUNT_DELETED"
@@ -39,6 +48,7 @@ export interface Pagination {
   hasMore: boolean;
 }
 
+/** Offset-paginated list response shape used by every list endpoint here. */
 export interface Paged<T> {
   list: T[];
   pagination: Pagination;
@@ -52,6 +62,7 @@ export interface BroadcastCounts {
   failedCount: number;
 }
 
+/** Most recent send on a list, shown as the row's preview. */
 export interface LastBroadcast extends BroadcastCounts {
   broadcastId: string;
   messageText: string;
@@ -61,15 +72,20 @@ export interface LastBroadcast extends BroadcastCounts {
   created: string;
 }
 
+/** A row on the broadcast-lists screen. */
 export interface BroadcastListSummary {
   broadcastlistId: string;
-  name: string;
+  /** `null` for an unnamed list. Only for prefilling the rename field. */
+  name: string | null;
+  /** Always the title — the name, or the first members ("Asha, Ravi and 4 more"). */
+  displayName: string;
   memberCount: number;
   maxMembers: number;
   lastBroadcast: LastBroadcast | null;
   created: string;
 }
 
+/** A list member; `isDeliverable` false means sends will skip them (see `reason`). */
 export interface BroadcastMember {
   /** An integer here — unlike events, which send it as a string. */
   chatuserId: number;
@@ -82,14 +98,17 @@ export interface BroadcastMember {
   reason: SkipReason | string | null;
 }
 
+/** A person a create/add/remove call could not apply, with why. */
 export interface SkippedMember {
   chatuserId: number;
   reason: SkipReason | string;
 }
 
+/** One list with (a page of) its members. */
 export interface BroadcastListDetail {
   broadcastlistId: string;
-  name: string;
+  name: string | null;
+  displayName: string;
   memberCount: number;
   maxMembers: number;
   created: string;
@@ -97,10 +116,12 @@ export interface BroadcastListDetail {
   pagination: Pagination;
 }
 
+/** Create response: the new list plus anyone who couldn't be added. */
 export interface CreatedList extends BroadcastListDetail {
   skipped: SkippedMember[];
 }
 
+/** A person in the recipient picker. */
 export interface Candidate {
   chatuserId: number;
   userType: string;
@@ -122,6 +143,7 @@ export interface BroadcastMediaItem {
   position: number;
 }
 
+/** Per-recipient result of a send; `talkId`/`messageId` point at their copy. */
 export interface Delivery {
   recipientChatuserId: number;
   recipientType: string;
@@ -140,6 +162,7 @@ export interface ReportRow extends Delivery {
   isDeleted: boolean;
 }
 
+/** `sendBroadcast` ack payload: the broadcast with every delivery. */
 export interface SendResult extends BroadcastCounts {
   broadcastId: string;
   broadcastlistId: string;
@@ -153,6 +176,7 @@ export interface SendResult extends BroadcastCounts {
   deliveries: Delivery[];
 }
 
+/** One past broadcast in the History view. */
 export interface HistoryRow extends BroadcastCounts {
   broadcastId: string;
   /** `null` once the list has been deleted. */
@@ -169,6 +193,7 @@ export interface HistoryRow extends BroadcastCounts {
   created: string;
 }
 
+/** Detail/report response: the broadcast plus a page of recipient rows. */
 export interface BroadcastReport extends Paged<ReportRow> {
   broadcast: HistoryRow;
 }
@@ -180,6 +205,35 @@ export interface BroadcastProgressFrame extends BroadcastCounts {
   status: BroadcastStatus;
 }
 
+/** `broadcastListUpdated` — create, rename, member add/remove. */
+export interface BroadcastListUpdatedFrame {
+  broadcastlistId: string;
+  list: BroadcastListSummary;
+}
+
+/** `broadcastListDeleted`. */
+export interface BroadcastListDeletedFrame {
+  broadcastlistId: string;
+}
+
+/** `broadcastSent` — after every finished send, on every tab and device. */
+export interface BroadcastSentFrame {
+  broadcastlistId: string;
+  broadcast: HistoryRow;
+}
+
+/** `broadcastRead` — one recipient read their copy. Fires once per copy. */
+export interface BroadcastReadFrame {
+  broadcastId: string;
+  broadcastlistId: string;
+  /** The new total — replace, never increment. */
+  readCount: number;
+  chatuserId: number;
+  name: string;
+  profile: string | null;
+}
+
+/** Payload emitted with `sendBroadcast`; attachments must be uploaded first. */
 export interface SendInput {
   clientBroadcastId: string;
   broadcastlistId: string;
@@ -224,6 +278,7 @@ interface RawResponse {
   };
 }
 
+// Envelope → ApiResult; unlike lib/envelope.ts it keeps `data` on a rejection (FAILED send).
 function toResult<T>(response: RawResponse | undefined): ApiResult<T> {
   // api-helper returns undefined for network faults, HTTP 5xx, and the 401
   // it already turned into a logout.
@@ -265,10 +320,12 @@ function normalisePaged<T, P extends Paged<T>>(result: ApiResult<P>): ApiResult<
   };
 }
 
+// Plain JSON headers, no payload encryption.
 const json = () => apiHeader(false, 0);
 
 // ── Lists ───────────────────────────────────────────────────────────
 
+// GET chat/broadcast/list — a page of the user's lists.
 /** Newest activity first — the server sorts, render in the order received. */
 export async function fetchBroadcastLists(
   limit = 50,
@@ -278,13 +335,18 @@ export async function fetchBroadcastLists(
   return normalisePaged(toResult<Paged<BroadcastListSummary>>(res));
 }
 
+// POST chat/broadcast/list/create — returns the new list and any skipped people.
+/** `name` is optional — empty creates an unnamed list. Needs ≥ 2 people. */
 export async function createBroadcastList(
   name: string,
   chatuserIds: number[]
 ): Promise<ApiResult<CreatedList>> {
   const res = await postData(
     "chat/broadcast/list/create",
-    { name, members: chatuserIds.map((chatuserId) => ({ chatuserId })) },
+    {
+      name: name.trim() || null,
+      members: chatuserIds.map((chatuserId) => ({ chatuserId })),
+    },
     json()
   );
   const result = toResult<CreatedList>(res);
@@ -298,18 +360,21 @@ export async function createBroadcastList(
   return result;
 }
 
+// POST chat/broadcast/list/update — rename; returns no data.
+/** An empty name clears it — the list goes back to its member displayName. */
 export async function renameBroadcastList(
   broadcastlistId: string,
   name: string
 ): Promise<ApiResult<Record<string, never>>> {
   const res = await postData(
     "chat/broadcast/list/update",
-    { broadcastlistId, name },
+    { broadcastlistId, name: name.trim() || null },
     json()
   );
   return toResult(res);
 }
 
+// POST chat/broadcast/list/delete — returns no data.
 /** Soft and idempotent. The list's past broadcasts stay in history. */
 export async function deleteBroadcastList(
   broadcastlistId: string
@@ -318,6 +383,7 @@ export async function deleteBroadcastList(
   return toResult(res);
 }
 
+/** POST chat/broadcast/list/detail — one list with its members, optionally filtered by `term`. */
 export async function fetchBroadcastListDetail(
   broadcastlistId: string,
   term = "",
@@ -340,6 +406,7 @@ export async function fetchBroadcastListDetail(
   return result;
 }
 
+/** POST chat/broadcast/list/member/add — returns how many were added, new count and skips. */
 export async function addBroadcastMembers(
   broadcastlistId: string,
   chatuserIds: number[]
@@ -352,6 +419,7 @@ export async function addBroadcastMembers(
   return toResult(res);
 }
 
+/** POST chat/broadcast/list/member/remove — returns how many were removed, new count and skips. */
 export async function removeBroadcastMembers(
   broadcastlistId: string,
   chatuserIds: number[]
@@ -364,6 +432,7 @@ export async function removeBroadcastMembers(
   return toResult(res);
 }
 
+// POST chat/broadcast/list/member/list — searchable page of people to pick.
 /**
  * Recipient picker. Leave out `broadcastlistId` on the create screen: `inList`
  * is then always false and `listState` is null.
@@ -388,13 +457,60 @@ export async function fetchBroadcastCandidates(params: {
 
 // ── Sending ─────────────────────────────────────────────────────────
 
+/** How long to wait for the `sendBroadcast` ack. */
+const SEND_ACK_TIMEOUT_MS = 15_000;
+/** A disconnected socket gets this long to come back before we give up on it. */
+const RECONNECT_WAIT_MS = 10_000;
+
+/** Resolves true once `socket` is connected, false if it isn't within `ms`. */
+function waitForConnect(socket: Socket, ms: number): Promise<boolean> {
+  if (socket.connected) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      socket.off("connect", onConnect);
+      resolve(ok);
+    };
+    const onConnect = () => done(true);
+    const timer = setTimeout(() => done(false), ms);
+    socket.on("connect", onConnect);
+  });
+}
+
+// Returned when we can't tell whether a send landed — caller retries with the same id.
+const UNCONFIRMED: ApiFail<SendResult> = {
+  ok: false,
+  kind: "transport",
+  status: null,
+  message: TRANSPORT_MESSAGE,
+};
+
 /**
- * On SENT / PARTIAL / PENDING the envelope is 200. On FAILED it is 422 with the
+ * Sends over the `/talk` socket (`sendBroadcast`) — the broadcast screen keeps
+ * one open on the self-chat (see use-broadcast-socket). There is no REST send.
+ *
+ * The ack is the REST envelope: branch on `ack.status`, never treat it as a
+ * logout. On SENT / PARTIAL / PENDING it is 200. On FAILED it is 422 with the
  * same `data` — the caller reads it off `result.data` of the failure.
+ *
+ * No ack (timeout / disconnect) or a 500 → `transport`: it may have landed, so
+ * the caller must retry with the SAME `clientBroadcastId`, which the server
+ * answers with the recorded result instead of sending again.
  */
 export async function sendBroadcast(input: SendInput): Promise<ApiResult<SendResult>> {
-  const res = await postData("chat/broadcast/send", input, json());
-  const result = toResult<SendResult>(res);
+  const socket = getBroadcastTalkSocket();
+  if (!socket || !(await waitForConnect(socket, RECONNECT_WAIT_MS))) return UNCONFIRMED;
+
+  const ack = await new Promise<RawResponse["data"] | undefined>((resolve) => {
+    socket
+      .timeout(SEND_ACK_TIMEOUT_MS)
+      .emit("sendBroadcast", input, (err: unknown, res: RawResponse["data"]) => {
+        resolve(err ? undefined : res);
+      });
+  });
+  if (!ack || Number(ack.status) >= 500) return UNCONFIRMED;
+
+  const result = toResult<SendResult>({ status: 200, data: ack });
   if (result.data) {
     result.data = {
       ...result.data,
@@ -405,6 +521,7 @@ export async function sendBroadcast(input: SendInput): Promise<ApiResult<SendRes
   return result;
 }
 
+// POST chat/media/upload (multipart).
 /**
  * Upload ONE file through the ordinary chat endpoint. One file per request so
  * an oversized file fails only itself. Returns the mediaId, or an error
@@ -432,6 +549,7 @@ export async function uploadBroadcastFile(
 
 // ── History & report ────────────────────────────────────────────────
 
+/** GET chat/broadcast/history — newest-first sent broadcasts, all lists or one list. */
 export async function fetchBroadcastHistory(params: {
   broadcastlistId?: string;
   limit?: number;
@@ -446,10 +564,11 @@ export async function fetchBroadcastHistory(params: {
   return normalisePaged(toResult<Paged<HistoryRow>>(res));
 }
 
+// GET chat/broadcast/detail — the broadcast plus recipient rows, filterable by status.
 /** The authoritative state of one broadcast — also the PENDING fallback. */
 export async function fetchBroadcastReport(params: {
   broadcastId: string;
-  status?: DeliveryStatus;
+  status?: ReportFilter;
   limit?: number;
   offset?: number;
 }): Promise<ApiResult<BroadcastReport>> {
@@ -465,12 +584,94 @@ export async function fetchBroadcastReport(params: {
 
 // ── Helpers ─────────────────────────────────────────────────────────
 
+/** A list's title. Never blank, never "null". */
+export function listTitle(l?: { displayName?: string | null; name?: string | null } | null): string {
+  return (l?.displayName || l?.name || "").trim() || "Broadcast list";
+}
+
+/** The lists-screen row for a list we only have the detail of (e.g. just created). */
+export function summaryFromDetail(
+  d: BroadcastListDetail,
+  lastBroadcast: LastBroadcast | null = null
+): BroadcastListSummary {
+  return {
+    broadcastlistId: d.broadcastlistId,
+    name: d.name ?? null,
+    displayName: d.displayName,
+    memberCount: d.memberCount,
+    maxMembers: d.maxMembers,
+    lastBroadcast,
+    created: d.created,
+  };
+}
+
+/** A History row reduced to a list's `lastBroadcast`. */
+export function lastBroadcastFromRow(r: HistoryRow): LastBroadcast {
+  return {
+    broadcastId: r.broadcastId,
+    messageText: r.messageText,
+    messageType: r.messageType,
+    mediaCount: r.mediaCount,
+    recipientCount: r.recipientCount,
+    sentCount: r.sentCount,
+    skippedCount: r.skippedCount,
+    failedCount: r.failedCount,
+    status: r.status,
+    created: r.created,
+  };
+}
+
+/** A send response as a History row — so a send needs no history refetch. */
+export function historyRowFromSend(r: SendResult): HistoryRow {
+  return {
+    broadcastId: r.broadcastId,
+    broadcastlistId: r.broadcastlistId,
+    listName: r.listName,
+    listDeleted: false,
+    messageText: r.messageText,
+    messageType: r.messageType,
+    mediaItems: r.mediaItems || [],
+    mediaCount: r.mediaCount,
+    recipientCount: r.recipientCount,
+    sentCount: r.sentCount,
+    skippedCount: r.skippedCount,
+    failedCount: r.failedCount,
+    readCount: 0,
+    status: r.status,
+    created: r.created,
+  };
+}
+
+/**
+ * Insert or replace one broadcast in a newest-first History, de-duplicated by
+ * `broadcastId`. The send response and the `broadcastSent` frame can arrive in
+ * either order, so a PENDING copy never overwrites a finished one, and a read
+ * count never goes backwards.
+ */
+export function mergeHistoryRow(rows: HistoryRow[], row: HistoryRow): HistoryRow[] {
+  const i = rows.findIndex((r) => r.broadcastId === row.broadcastId);
+  if (i === -1) return [row, ...rows];
+  const old = rows[i];
+  if (row.status === "PENDING" && old.status !== "PENDING") return rows;
+  const next = [...rows];
+  next[i] = { ...row, readCount: Math.max(row.readCount || 0, old.readCount || 0) };
+  return next;
+}
+
+/** Server order (§4.1): last broadcast time, else creation time; newest first. */
+export function sortLists(lists: BroadcastListSummary[]): BroadcastListSummary[] {
+  const key = (l: BroadcastListSummary) =>
+    parseServerDate(l.lastBroadcast?.created || l.created)?.getTime() ?? 0;
+  return [...lists].sort((a, b) => key(b) - key(a));
+}
+
 /** One per compose; reused on every retry of that compose. ≤ 64 chars. */
 export function mintClientBroadcastId(): string {
   const random = Math.random().toString(36).slice(2, 10);
   return `bcast_${Date.now()}_${random}`;
 }
 
+// Fallback UI text per skip reason, used only when the server sends no reasonMessage.
 const REASON_COPY: Record<string, string> = {
   ACCOUNT_INACTIVE: "Account deactivated",
   ACCOUNT_DELETED: "Account deleted",
@@ -487,6 +688,7 @@ export function reasonText(reason?: string | null, reasonMessage?: string | null
   return REASON_COPY[reason] || "Not delivered";
 }
 
+// Media labels for one attachment vs. a count of them.
 const MEDIA_SINGULAR: Record<string, string> = {
   IMAGE: "Photo",
   VIDEO: "Video",
@@ -551,15 +753,10 @@ export function outcomeNote(r: BroadcastCounts): string {
  * "30 Sep 2025, 03:07 PM" (year only when it isn't this year).
  */
 export function formatBroadcastTime(iso: string | null | undefined): string {
-  const d = parseServerDate(iso);
-  if (!d) return "";
-  const time = format(d, "hh:mm a");
-  if (isToday(d)) return `Today, ${time}`;
-  if (isYesterday(d)) return `Yesterday, ${time}`;
-  const day = format(d, d.getFullYear() === new Date().getFullYear() ? "d MMM" : "d MMM yyyy");
-  return `${day}, ${time}`;
+  return formatDayTime(iso);
 }
 
+/** "1 person" / "5 people". */
 export function pluralPeople(n: number): string {
   return `${n} ${n === 1 ? "person" : "people"}`;
 }

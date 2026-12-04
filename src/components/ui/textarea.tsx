@@ -1,3 +1,4 @@
+// shadcn/ui Textarea primitive. Prefer reusing over raw <textarea> styling.
 import * as React from "react"
 
 import { cn } from "@/lib/utils"

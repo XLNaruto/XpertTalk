@@ -1,3 +1,4 @@
+// Event detail view inside the Events sheet: info, participants, reminders, and creator actions.
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -50,6 +51,7 @@ interface EventDetailsProps {
   onEdit: (event: EventRecord) => void;
 }
 
+/** Detail pane for one event; edit/cancel/add/remove show only for the creator of a scheduled event. */
 export function EventDetails({
   event,
   loading,
@@ -70,11 +72,13 @@ export function EventDetails({
   // A label only — it cannot notify anyone, so a coarse tick is enough.
   const [now, setNow] = useState(() => new Date());
 
+  // Refresh `now` every 30s so the countdown and next-reminder label stay current.
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 30_000);
     return () => clearInterval(id);
   }, []);
 
+  // Remaining reminder times for this event, soonest first.
   const schedule = useMemo(
     () => (event ? reminderSchedule(event, now) : []),
     [event, now]
@@ -108,6 +112,7 @@ export function EventDetails({
     event.status === "scheduled" ? formatCountdown(event.eventTime, now) : "";
   const cancelledAt = parseServerDate(event.cancelledAt);
 
+  // Shared wrapper for store writes: toggles `busy` and toasts success/error.
   const handleWrite = async (
     run: () => Promise<ApiResult<EventRecord>>,
     successMessage: string
@@ -349,6 +354,7 @@ export function EventDetails({
   );
 }
 
+// Modal to invite more people to an existing event; current participants are locked in the picker.
 function AddParticipantsDialog({
   open,
   onOpenChange,
@@ -365,6 +371,7 @@ function AddParticipantsDialog({
 
   const lockedIds = event.participants.map((p) => String(p.chatuserId));
 
+  // Send picked users to the store's addPeople; keep dialog open with the error on failure.
   const submit = async () => {
     if (picked.length === 0) {
       setError("Pick at least one person to add.");

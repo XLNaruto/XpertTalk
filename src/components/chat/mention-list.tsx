@@ -1,7 +1,9 @@
+// @mention autocomplete dropdown shown above the message input in group chats.
 import React, { useEffect, useRef } from "react";
 import { Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+/** A group member suggestion; `_isAll` marks the synthetic "@all" entry. */
 interface MentionMember {
   name: string;
   _isAll?: boolean;
@@ -15,6 +17,7 @@ interface MentionListProps {
   position?: { top: number; left: number };
 }
 
+/** Keyboard-navigable member list; parent owns `activeIndex` and filtering. */
 export const MentionList = React.memo(function MentionList({
   members,
   activeIndex,
@@ -24,6 +27,7 @@ export const MentionList = React.memo(function MentionList({
   const itemRefs = useRef<(HTMLLIElement | null)[]>([]);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
+  // Keep the highlighted item visible as the user arrows through the list.
   useEffect(() => {
     itemRefs.current[activeIndex]?.scrollIntoView({
       behavior: "smooth",

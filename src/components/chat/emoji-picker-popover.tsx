@@ -1,7 +1,9 @@
+// Smiley button that opens an emoji-mart picker above the message input.
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Smile } from "lucide-react";
 import { useTheme } from "next-themes";
 
+// Lazy-loaded so the heavy picker bundle is only fetched on first open.
 const EmojiPicker = React.lazy(() => import("@emoji-mart/react"));
 import emojiData from "@emoji-mart/data";
 
@@ -9,12 +11,14 @@ interface EmojiPickerPopoverProps {
   onEmojiSelect: (emoji: string) => void;
 }
 
+/** Toggleable emoji picker; passes the chosen native emoji char to `onEmojiSelect`. */
 export function EmojiPickerPopover({ onEmojiSelect }: EmojiPickerPopoverProps) {
   const { resolvedTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
+  // emoji-mart returns an object; we only need the native character.
   const handleSelect = useCallback(
     (emoji: any) => {
       onEmojiSelect(emoji.native);

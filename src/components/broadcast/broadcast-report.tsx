@@ -1,3 +1,4 @@
+// Delivery report for a single broadcast: message preview, counts, and per-recipient outcomes.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Loader2, Paperclip, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -5,13 +6,13 @@ import { toast } from "sonner";
 import {
   broadcastPreview,
   fetchBroadcastReport,
-  type DeliveryStatus,
   type HistoryRow,
+  type ReportFilter,
   type ReportRow,
   formatBroadcastTime,
 } from "@/lib/broadcast-api";
 import { useOpenPrivateChat } from "@/hooks/use-open-private-chat";
-import { useBroadcastStore } from "@/stores/broadcast-store";
+import { subscribeBroadcastSync, useBroadcastStore } from "@/stores/broadcast-store";
 import {
   BroadcastProgressBar,
   BroadcastStatusChip,
@@ -21,7 +22,9 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Hint } from "@/components/ui/tooltip";
 
-type Filter = "ALL" | DeliveryStatus;
+/** Report filter chips: "ALL" plus the server-side status filters. */
+type Filter = "ALL" | ReportFilter;
+/** Recipient rows fetched per page. */
 const PAGE = 50;
 /** While the send is still going, keep the counts moving. */
 const PENDING_REFRESH_MS = 3_000;
@@ -47,6 +50,7 @@ export function BroadcastReportView({ broadcastId }: { broadcastId: string }) {
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef(0);
 
+  // Fetch a page for the current filter; stale responses are dropped, 404 pops back.
   const load = useCallback(
     async (offset: number) => {
       const req = ++requestRef.current;
@@ -77,9 +81,29 @@ export function BroadcastReportView({ broadcastId }: { broadcastId: string }) {
     [broadcastId, filter, pop]
   );
 
+  // Initial load, and reload from the top when the filter changes.
   useEffect(() => {
     load(0);
   }, [load]);
+
+  // Someone just read their copy: REPLACE the count (never increment — it
+  // fires once per copy and may repeat what a fetch already counted) and tick
+  // their row. On the Read tab, a fresh fetch brings the new row in.
+  useEffect(
+    () =>
+      subscribeBroadcastSync((e) => {
+        if (e.type !== "read" || e.frame.broadcastId !== broadcastId) return;
+        const { readCount, chatuserId } = e.frame;
+        setSummary((s) => (s ? { ...s, readCount } : s));
+        setRows((prev) =>
+          prev.map((r) =>
+            r.recipientChatuserId === chatuserId ? { ...r, isRead: true } : r
+          )
+        );
+        if (filter === "READ") load(0);
+      }),
+    [broadcastId, filter, load]
+  );
 
   // Still sending — refresh the first page until it settles.
   const pending = (tracked?.status ?? summary?.status) === "PENDING";
@@ -89,10 +113,13 @@ export function BroadcastReportView({ broadcastId }: { broadcastId: string }) {
     return () => clearInterval(t);
   }, [pending, load]);
 
+  // Prefer live tracked counts while sending; otherwise the fetched summary.
   const counts = tracked && tracked.status === "PENDING" ? tracked : summary;
   const filters: { key: Filter; label: string; count?: number }[] = [
     { key: "ALL", label: "All", count: counts?.recipientCount },
     { key: "SENT", label: "Delivered", count: counts?.sentCount },
+    // A subset of Delivered — those rows still say SENT, with isRead.
+    { key: "READ", label: "Read", count: summary?.readCount },
     { key: "SKIPPED", label: "Skipped", count: counts?.skippedCount },
     { key: "FAILED", label: "Failed", count: counts?.failedCount },
   ];
@@ -233,6 +260,7 @@ export function BroadcastReportView({ broadcastId }: { broadcastId: string }) {
               ))}
             </div>
 
+            {/* Recipient rows */}
             <div className={cn("px-2 py-2", loading && "opacity-60")}>
               {rows.length === 0 && !loading ? (
                 <p className="p-6 text-center text-xs text-muted-foreground">
@@ -277,6 +305,7 @@ export function BroadcastReportView({ broadcastId }: { broadcastId: string }) {
   );
 }
 
+/** Small count tile; tone colours only kick in when the value is non-zero. */
 function Stat({
   label,
   value,

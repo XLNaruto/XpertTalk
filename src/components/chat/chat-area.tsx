@@ -1,3 +1,5 @@
+// Main chat pane for the open talk: header, message list, composer, and the
+// sheets/dialogs around them. Owns the per-talk socket connection.
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useChatStore } from "@/stores/chat-store";
@@ -14,7 +16,7 @@ import { toast } from "sonner";
 import { unformatMentionsFromMessage } from "@/lib/message-formatters";
 import { getMediaItems } from "@/lib/media-items";
 import { canMuteTalks, isTalkMuted, muteStatusLabel } from "@/lib/mute";
-import { MessageSquare, Sparkles, Download, Trash2, Forward, Pin, PinOff, Reply, Copy } from "lucide-react";
+import { ArrowLeft, Loader2, Lock, MessageCirclePlus, NotebookPen, Paperclip, SendHorizonal, Download, Trash2, Forward, Pin, PinOff, Reply, Copy } from "lucide-react";
 import { copyImageToClipboard, prewarmImage } from "@/lib/copy-image";
 import ChatHeader from "@/components/chat/chat-header";
 import { MessageList, type MessageListHandle } from "@/components/chat/message-list";
@@ -25,9 +27,11 @@ import type { DraftState } from "@/hooks/use-draft";
 import { DragOverlay } from "@/components/chat/drag-overlay";
 import { ForwardDialog } from "@/components/modals/forward-dialog";
 import { PinnedMessagesSheet } from "@/components/chat/pinned-messages-sheet";
+import { MessageInfoSheet, type ReadSignal } from "@/components/chat/message-info-sheet";
 import { MediaListSheet } from "@/components/chat/media-list-sheet";
 import { PollComposeDialog } from "@/components/chat/poll-compose-dialog";
 import { usePolls } from "@/hooks/use-polls";
+import { useMandatoryPollsStore } from "@/stores/mandatory-polls-store";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -45,6 +49,7 @@ import logger from "@/lib/logger";
 import { parseMediaConverted } from "@/lib/media-convert";
 
 
+/** The right-hand chat view. Shows a "Start conversation" screen when no talk exists yet. */
 export function ChatArea() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -62,6 +67,7 @@ export function ChatArea() {
   const talkProfile = useChatStore((s) => s.activeChat.talkProfile);
   const isActive = useChatStore((s) => s.activeChat.isActive);
   const isGroupAdmin = useChatStore((s) => s.activeChat.isGroupAdmin);
+  const isSelfChatFlag = useChatStore((s) => s.activeChat.isSelfChat);
   const deepLinkMessageId = useChatStore((s) => s.deepLinkMessageId);
   const setDeepLinkMessageId = useChatStore((s) => s.setDeepLinkMessageId);
 
@@ -108,6 +114,16 @@ export function ChatArea() {
   const [lightboxDeleteOpen, setLightboxDeleteOpen] = useState(false);
   const [selectionDeleteOpen, setSelectionDeleteOpen] = useState(false);
   const [isPinnedSheetOpen, setIsPinnedSheetOpen] = useState(false);
+  // "Message info" (read by) — the message on screen, plus the socket signals
+  // it reacts to while open.
+  const [infoMessage, setInfoMessage] = useState<any | null>(null);
+  const [infoDeleted, setInfoDeleted] = useState(false);
+  const [infoReadSignal, setInfoReadSignal] = useState<ReadSignal | null>(null);
+  const infoMessageIdRef = useRef<string | null>(null);
+  // Mirror the open info message id into a ref so socket handlers can read it.
+  useEffect(() => {
+    infoMessageIdRef.current = infoMessage?.messageId ?? null;
+  }, [infoMessage]);
   const [isMediaListOpen, setIsMediaListOpen] = useState(false);
   const [isPollComposeOpen, setIsPollComposeOpen] = useState(false);
   const [typingUsers, setTypingUsers] = useState<Map<string, string>>(new Map());
@@ -133,10 +149,12 @@ export function ChatArea() {
     setCurrentSearchIndex(0);
   }, [talkId]);
 
+  // Imperative handles into the composer and the virtualised message list.
   const messageInputRef = useRef<MessageInputHandle>(null);
   const messageListRef = useRef<MessageListHandle>(null);
 
   // Hooks
+  // Multi-select mode (checkboxes) for bulk forward/delete.
   const {
     isSelectionMode,
     selectedMessages,
@@ -149,6 +167,7 @@ export function ChatArea() {
     canForwardSelected,
   } = useMessageSelection({ talkId, chatuserId });
 
+  // Full-screen media viewer state, built from the loaded messages.
   const {
     isOpen: openLightbox,
     slides: mediaSlides,
@@ -160,8 +179,28 @@ export function ChatArea() {
     close: closeLightbox,
   } = useMediaLightbox(formattedMessages);
 
+  // A poll with per-caller fields (`answerRequired`, `inAudience`) first seen
+  // on a broadcast carries neither — re-read the addressed list shortly after
+  // so the bubble learns whether it's for us and whether we owe it.
+  const pollRereadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleAddressedPollReread = useCallback(() => {
+    if (pollRereadTimerRef.current) clearTimeout(pollRereadTimerRef.current);
+    const id = talkId;
+    pollRereadTimerRef.current = setTimeout(() => {
+      pollRereadTimerRef.current = null;
+      if (id) refreshPolls(id);
+    }, 400);
+  }, [talkId, refreshPolls]);
+  useEffect(
+    () => () => {
+      if (pollRereadTimerRef.current) clearTimeout(pollRereadTimerRef.current);
+    },
+    [talkId]
+  );
+
   // ── Socket.IO (talk namespace) ──
 
+  // One socket per open talk; each handler folds a server event into the message cache.
   const { emit, isConnected } = useTalkSocket({
     baseUrl: WS_URL,
     talkId: talkId || null,
@@ -196,6 +235,10 @@ export function ChatArea() {
         type: "ADD_MESSAGE",
         payload: isSelf ? newMessage : messageToAdd,
       });
+      const newPoll = newMessage?.poll;
+      if (newPoll && (newPoll.isMandatory || newPoll.audience)) {
+        scheduleAddressedPollReread();
+      }
       if (isSelf) {
         readMessagesApi(newMessage.messageId, newMessage.created || newMessage.sendAt, talkId);
       }
@@ -207,15 +250,35 @@ export function ChatArea() {
       });
     },
     onMessageDeleted: (data) => {
+      if (data?.messageId && data.messageId === infoMessageIdRef.current) setInfoDeleted(true);
       dispatchMessage({
         type: "DELETE_MESSAGE",
         payload: data.messageId,
       });
     },
     onReadStatusUpdated: (data) => {
+      if (infoMessageIdRef.current && data?.chatuserId != null) {
+        setInfoReadSignal((prev) => ({
+          chatuserId: String(data.chatuserId),
+          seq: (prev?.seq ?? 0) + 1,
+        }));
+      }
+      // A read by someone else completes the receipt in a private chat (one
+      // recipient); in a group only the server knows, so trust its flag if sent.
+      const byOther =
+        data?.chatuserId != null && String(data.chatuserId) !== String(chatuserId);
+      const readByAll =
+        byOther &&
+        (talkType?.toUpperCase() === "PRIVATE" ||
+          data?.isReadByAll === true ||
+          data?.isReadByAll == "1");
       dispatchMessage({
         type: "UPDATE_READ_STATUS",
-        payload: { messageId: data.messageId },
+        payload: {
+          messageId: data.messageId,
+          readByAll,
+          readerChatuserId: byOther ? String(data.chatuserId) : undefined,
+        },
       });
     },
     onPresenceChanged: (data) => {
@@ -282,10 +345,23 @@ export function ChatArea() {
       // open, or it hasn't loaded) — never fetch on either. `addressed` is false:
       // a broadcast has no single viewer, so it carries no `myVotes`/`canClose`.
       if (!data?.messageId || !data?.poll) return;
+      // A mandatory poll that just OPENED: we may now owe it, and only an
+      // addressed payload can say so — re-read after applying the broadcast.
+      const held = useMessageCacheStore
+        .getState()
+        .messages.find((m: any) => m.messageId === data.messageId)?.poll;
+      const justStarted =
+        !!data.poll.isMandatory &&
+        data.poll.isStarted !== false &&
+        held?.isStarted === false;
       dispatchMessage({
         type: "APPLY_POLL",
         payload: { messageId: data.messageId, poll: data.poll },
       });
+      if (justStarted) scheduleAddressedPollReread();
+    },
+    onMandatoryPollsChanged: (data) => {
+      useMandatoryPollsStore.getState().applyPendingCount(data?.pendingCount);
     },
     onPinToggled: (data) => {
       dispatchMessage({
@@ -306,6 +382,7 @@ export function ChatArea() {
 
   // ── Read messages API ──
 
+  // Tell the server we've read up to this message (it marks earlier ones too).
   const readMessagesApi = useCallback(
     (messageId: string, _created: string, _talkId: string) => {
       if (!messageId) return;
@@ -357,6 +434,24 @@ export function ChatArea() {
     [talkId, toggleMute]
   );
 
+  // ── Message info ──
+
+  // Nobody else can read a self-chat ("Note to self"), so no Info there.
+  // Detected by the server's `isSelfChat` flag, not by comparing ids.
+  const isSelfChat = isSelfChatFlag;
+
+  const handleShowInfo = useCallback((msg: any) => {
+    if (!msg?.messageId || msg.isDeleted) return;
+    setInfoDeleted(false);
+    setInfoReadSignal(null);
+    setInfoMessage(msg);
+  }, []);
+
+  // A different chat is a different talk socket — close the sheet.
+  useEffect(() => {
+    setInfoMessage(null);
+  }, [talkId]);
+
   // ── Mark as unread ──
 
   // Rewinds this user's `lastReadAt` to the target message, so it and everything
@@ -405,6 +500,7 @@ export function ChatArea() {
 
   // ── Delete message ──
 
+  // Delete over the socket; also drops any edit in progress.
   const deleteMessage = useCallback(
     (messageId: string) => {
       if (messageId) {
@@ -423,6 +519,7 @@ export function ChatArea() {
 
   // ── Toggle reaction ──
 
+  // Add/remove our emoji; the store updates when the server broadcasts it back.
   const handleToggleReaction = useCallback(
     (messageId: string, reaction: string) => {
       if (!messageId) return;
@@ -438,6 +535,7 @@ export function ChatArea() {
 
   // ── Toggle pin ──
 
+  // Pin/unpin; the store updates from the `pinToggled` socket event.
   const handleTogglePin = useCallback(
     (messageId: string) => {
       if (!messageId) return;
@@ -453,6 +551,7 @@ export function ChatArea() {
 
   // ── Start private connection ──
 
+  // Create the private talk with this user, then open it and put it in the URL.
   const makeConnectionChatting = async (
     targetChatuserId: string,
     _uType: string,
@@ -468,13 +567,23 @@ export function ChatArea() {
       String(response?.data.status) === "200"
     ) {
       const data = response.data.data;
+      // start/private with my own id returns my self-chat. Always use the
+      // talkId it returns — never a cached one.
+      const isSelf = String(targetChatuserId) === String(chatuserId);
+      // The connection now exists — close the sidebar search it was picked from.
+      useUIStore.getState().setCloseSearchOnMsg(true);
       setActiveChat({
         talkId: data.talkId,
         receiverId: targetChatuserId,
         receiverName: rName,
         receiverType: "",
         talkType: "PRIVATE",
+        isSelfChat: isSelf,
       });
+      // Nothing on the socket announces a newly started talk (self-chat or
+      // not), so pull its row into the chat list ourselves — that row is what
+      // the sidebar highlights as the open chat.
+      useUserListStore.getState().getUserList();
       navigate(
         `/chats/?data=${encryptUrlData({
           talkId: data.talkId,
@@ -487,11 +596,21 @@ export function ChatArea() {
           isGroupAdmin,
         })}`
       );
+      return true;
     }
+    return false;
   };
+
+  // Picking yourself goes through the same Start screen as anyone else —
+  // only its wording changes. `chatuserId` is the logged-in user.
+  const isSelfTarget =
+    !talkId && !!receiverId && String(receiverId) === String(chatuserId);
+  /** start/private in flight — the Start button shows a spinner. */
+  const [starting, setStarting] = useState(false);
 
   // ── Fetch group detail for member count ──
 
+  // Group members feed the header count and @mention suggestions.
   const fetchGroupDetail = useCallback(
     async (id: string) => {
       const response: any = await postData(
@@ -504,8 +623,13 @@ export function ChatArea() {
         String(response?.data.status) === "200"
       ) {
         const data = response.data.data;
-        setGroupMemberCount(data.members?.length || 0);
+        setGroupMemberCount(
+          typeof data.genderCounts?.ALL === "number"
+            ? data.genderCounts.ALL
+            : data.members?.length || 0
+        );
         setGroupMembers(data.members || []);
+        useMandatoryPollsStore.getState().setMembers(data.members || []);
       }
     },
     []
@@ -513,6 +637,7 @@ export function ChatArea() {
 
   // ── Switch chat when talkId changes ──
 
+  // Reset composer/group state and load the new chat's messages.
   useEffect(() => {
     setMessage("");
     setEditingMessageId(null);
@@ -526,6 +651,7 @@ export function ChatArea() {
     // Reset group state
     setGroupMemberCount(0);
     setGroupMembers([]);
+    useMandatoryPollsStore.getState().setMembers([]);
     setIsGroupSheetOpen(false);
 
     if (talkId) {
@@ -633,6 +759,7 @@ export function ChatArea() {
 
   // ── Edit/Reply handlers ──
 
+  // Enter edit mode: load the message text into the composer.
   const startEditing = useCallback((msg: any) => {
     if (!msg?.messageId) return;
     // A media message can be edited too — its caption lives in `messageText`,
@@ -652,6 +779,7 @@ export function ChatArea() {
     setTimeout(() => messageInputRef.current?.focus(), 50);
   }, []);
 
+  // Leave edit mode and clear the composer.
   const cancelEditing = useCallback(() => {
     setEditingMessageId(null);
     setIsEditing(false);
@@ -659,6 +787,7 @@ export function ChatArea() {
     setMessage("");
   }, []);
 
+  // Quote a message above the composer; a forwarded message quotes its original.
   const startReply = useCallback((msg: any) => {
 
     logger.debug("startReply++++++++++",msg)
@@ -700,6 +829,7 @@ export function ChatArea() {
     setTimeout(() => messageInputRef.current?.focus(), 50);
   }, []);
 
+  // Drop the reply quote (single or reply-all).
   const cancelReply = useCallback(() => {
     setReplyMessageId(null);
     setReplyMessage({});
@@ -707,6 +837,7 @@ export function ChatArea() {
     setIsReply(false);
   }, []);
 
+  // Called by MessageInput after a send/edit succeeds: reset composer state.
   const handleSendComplete = useCallback((result?: { isEdit?: boolean }) => {
     setMessage("");
     setEditingMessageId(null);
@@ -726,6 +857,7 @@ export function ChatArea() {
     setTimeout(() => messageListRef.current?.scrollToBottom(), 100);
   }, []);
 
+  // Restore edit/reply context from a saved draft when the chat opens.
   const handleDraftLoaded = useCallback((draft: DraftState | null) => {
     if (draft) {
       if (draft.isEditing && draft.editingMessageId) {
@@ -742,6 +874,7 @@ export function ChatArea() {
 
   // ── Message search handlers ──
 
+  // Server-side search within this talk; jumps to the first hit.
   const searchMessages = useCallback(
     async (term: string) => {
       if (!term.trim() || !talkId) {
@@ -781,6 +914,7 @@ export function ChatArea() {
     [talkId]
   );
 
+  // Debounce the search request by 400ms while typing.
   const handleSearchTermChange = useCallback(
     (term: string) => {
       setSearchTerm(term);
@@ -792,10 +926,16 @@ export function ChatArea() {
     [searchMessages]
   );
 
+  // Every Ctrl/Cmd+F bumps this so the header re-focuses the search input,
+  // even when the search bar is already open.
+  const [searchFocusRequest, setSearchFocusRequest] = useState(0);
+
   const handleSearchOpen = useCallback(() => {
     setIsSearchOpen(true);
+    setSearchFocusRequest((n) => n + 1);
   }, []);
 
+  // Close the search bar and clear its results.
   const handleSearchClose = useCallback(() => {
     setIsSearchOpen(false);
     setSearchTerm("");
@@ -822,14 +962,16 @@ export function ChatArea() {
 
   // ── Keyboard shortcuts: Escape + Ctrl/Cmd+F ──
 
+  // Escape closes the topmost layer: search, then edit, reply, selection.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Ctrl+F (Windows/Linux) or Cmd+F (Mac) to open search
-      if ((e.ctrlKey || e.metaKey) && e.key === "f") {
+      // `key` is "F" with Shift/Caps Lock on; Alt+F is left to the browser.
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
+        if (!talkId) return; // no chat open — let the browser's find work
         e.preventDefault();
-        if (!isSearchOpen && talkId) {
-          handleSearchOpen();
-        }
+        // Open it, or — if it's already open — just put the cursor back in it.
+        handleSearchOpen();
         return;
       }
 
@@ -851,6 +993,7 @@ export function ChatArea() {
 
   // ── Back button (mobile) ──
 
+  // Close the chat and return to the chat list.
   const handleBack = useCallback(() => {
     handleCreateGroupClose();
     setActiveChat({ talkId: "", receiverId: "", receiverType: "" });
@@ -858,6 +1001,7 @@ export function ChatArea() {
   }, [handleCreateGroupClose, setActiveChat, navigate]);
 
   // ── Stable callbacks ──
+  // Memoised wrappers so the memoised bubbles don't re-render on every parent render.
 
   const handleReply = useCallback((msg: any) => startReply(msg), [startReply]);
   const handleReplyAll = useCallback(
@@ -885,6 +1029,7 @@ export function ChatArea() {
     (msgs: any[]) => enterSelectionModeMultiple(msgs),
     [enterSelectionModeMultiple]
   );
+  // Open the forward dialog for the selection (forwards point at the original id).
   const handleForwardSelected = useCallback(() => {
     const ids = selectedMessages
       .map((msg: any) => msg.forwardFromMessageId || msg.messageId)
@@ -926,6 +1071,7 @@ export function ChatArea() {
     [handleMediaClick]
   );
 
+  // Delete every message of a grouped media grid / reply-all bubble.
   const handleDeleteAll = useCallback(
     (ids: string[]) => {
       ids.forEach((id) => deleteMessage(id));
@@ -937,32 +1083,130 @@ export function ChatArea() {
 
   // If we have a receiverId but no talkId, show "Start Conversation" screen
   if (!talkId && receiverId) {
+    // Same frame as an open chat — header on top, input at the bottom — but
+    // locked until the connection exists. Once start/private returns a talkId
+    // the real chat replaces this, header and input unlocked.
+    const title = isSelfTarget ? `${receiverName || "Me"} (You)` : receiverName || "New chat";
+    const firstName = (receiverName || "").trim().split(/\s+/)[0] || "them";
+    const startConversation = async () => {
+      if (starting) return;
+      setStarting(true);
+      const ok = await makeConnectionChatting(receiverId, receiverType, receiverName);
+      setStarting(false);
+      if (!ok) toast.error("Couldn't start the conversation. Please try again.");
+    };
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-6 chat-bg">
-        <div className="relative animate-float">
-          <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-primary/10">
-            <MessageSquare className="h-9 w-9 text-primary" strokeWidth={1.5} />
-          </div>
-          <div className="absolute -right-1 -top-1 flex h-7 w-7 items-center justify-center rounded-lg bg-primary">
-            <Sparkles className="h-3.5 w-3.5 text-primary-foreground" />
+      <div className="flex h-full flex-col">
+        {/* Header — same bar as ChatHeader */}
+        <div className="flex h-[60px] shrink-0 items-center gap-3 border-b border-border/50 bg-background px-4">
+          {isMobile && (
+            <button
+              type="button"
+              aria-label="Back"
+              className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-primary/10 hover:text-primary"
+              onClick={handleBack}
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+          )}
+          <StartAvatar src={receiverProfile} name={receiverName} className="h-9 w-9 text-xs" />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-foreground">{title}</p>
+            <p className="flex items-center gap-1 text-xs text-muted-foreground">
+              <Lock className="h-3 w-3" />
+              {isSelfTarget ? "Not started yet" : "Not connected yet"}
+            </p>
           </div>
         </div>
-        <div className="text-center">
-          <p className="text-lg font-semibold text-foreground">
-            Start a new conversation
-          </p>
-          <p className="mt-1 text-sm text-muted-foreground/70">
-            Say hello to {receiverName || "this user"}
-          </p>
+
+        {/* Body — one card, centred */}
+        <div className="chat-bg start-stage flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-8">
+          {/* Animated backdrop — decorative, behind the card. */}
+          <div aria-hidden className="start-dots" />
+          <div aria-hidden className="start-blob start-blob-a" />
+          <div aria-hidden className="start-blob start-blob-b" />
+          <div aria-hidden className="start-blob start-blob-c" />
+
+          <div className="start-card-in w-full max-w-sm rounded-2xl border border-border/60 bg-card/70 p-6 text-center shadow-xl backdrop-blur-md">
+            <div className="relative mx-auto w-fit">
+              <span aria-hidden className="start-ring" />
+              <span aria-hidden className="start-ring start-ring-delay" />
+              <StartAvatar
+                src={receiverProfile}
+                name={receiverName}
+                className="h-20 w-20 text-2xl ring-4 ring-primary/15"
+              />
+              <span className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full bg-card text-base shadow-md ring-2 ring-border/60">
+                {isSelfTarget ? (
+                  <NotebookPen className="h-4 w-4 text-primary" />
+                ) : (
+                  <span aria-hidden className="start-wave">👋</span>
+                )}
+              </span>
+            </div>
+
+            <p className="mt-4 truncate text-base font-semibold text-foreground">{title}</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {isSelfTarget
+                ? "Your private space for notes, links and files."
+                : `You haven't chatted with ${firstName} yet.`}
+            </p>
+
+            <div className="my-5 h-px bg-border/60" />
+
+            <ul className="space-y-2.5 text-left text-xs text-muted-foreground">
+              {(isSelfTarget
+                ? [
+                    { icon: <NotebookPen className="h-3.5 w-3.5" />, text: "Jot down notes and reminders" },
+                    { icon: <Paperclip className="h-3.5 w-3.5" />, text: "Save files and links to find later" },
+                    { icon: <Lock className="h-3.5 w-3.5" />, text: "Only you can see this chat" },
+                  ]
+                : [
+                    { icon: <MessageCirclePlus className="h-3.5 w-3.5" />, text: `Start a private chat with ${firstName}` },
+                    { icon: <Paperclip className="h-3.5 w-3.5" />, text: "Share messages, photos and files" },
+                    { icon: <Lock className="h-3.5 w-3.5" />, text: "Only the two of you can see it" },
+                  ]
+              ).map((row) => (
+                <li key={row.text} className="flex items-center gap-2.5">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    {row.icon}
+                  </span>
+                  {row.text}
+                </li>
+              ))}
+            </ul>
+
+            <button
+              type="button"
+              disabled={starting}
+              className="mt-6 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary px-6 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition-all hover:opacity-90 active:scale-[0.98] disabled:cursor-default disabled:opacity-70 [.dark:not(.accent-black)_&]:text-white"
+              onClick={startConversation}
+            >
+              {starting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <MessageCirclePlus className="h-4 w-4" />
+              )}
+              {starting ? "Starting…" : isSelfTarget ? "Start your notes" : "Start Conversation"}
+            </button>
+          </div>
         </div>
-        <button
-          className="rounded-xl bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground transition-all hover:opacity-90"
-          onClick={() =>
-            makeConnectionChatting(receiverId, receiverType, receiverName)
-          }
-        >
-          Start Conversation
-        </button>
+
+        {/* Input — same bar as MessageInput, locked */}
+        <div className="shrink-0 px-4 py-3">
+          <div
+            aria-disabled
+            className="flex cursor-not-allowed select-none items-center gap-2 rounded-xl bg-muted/50 px-3 py-2 opacity-70 ring-1 ring-border"
+          >
+            <Lock className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span className="min-h-[24px] flex-1 truncate py-0.5 text-sm text-muted-foreground/70">
+              Start the conversation to send a message
+            </span>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/50">
+              <SendHorizonal className="h-4.5 w-4.5" />
+            </span>
+          </div>
+        </div>
       </div>
     );
   }
@@ -1079,6 +1323,7 @@ export function ChatArea() {
     <div className="flex h-full flex-col">
       {/* Header */}
       <ChatHeader
+        searchFocusRequest={searchFocusRequest}
         receiverName={receiverName}
         receiverProfile={receiverProfile}
         talkName={talkName}
@@ -1087,6 +1332,7 @@ export function ChatArea() {
         isActive={isActive}
         isMobile={isMobile}
         isGroupAdmin={isGroupAdmin}
+        isSelfChat={isSelfChat}
         groupMemberCount={groupMemberCount}
         isSelectionMode={isSelectionMode}
         selectedCount={selectedMessages.length}
@@ -1144,6 +1390,7 @@ export function ChatArea() {
           onToggleReaction={handleToggleReaction}
           onTogglePin={handleTogglePin}
           onMarkUnread={handleMarkUnread}
+          onShowInfo={isSelfChat ? undefined : handleShowInfo}
           onVotePoll={handleVotePoll}
           onClosePoll={handleClosePoll}
         />
@@ -1231,8 +1478,15 @@ export function ChatArea() {
                 { replace: true }
               );
             }
+            // `members` only arrives for an unfiltered load; the header
+            // count is always the whole group (genderCounts.ALL).
             if (data.members) {
               setGroupMembers(data.members);
+              useMandatoryPollsStore.getState().setMembers(data.members);
+            }
+            if (typeof data.memberCount === "number") {
+              setGroupMemberCount(data.memberCount);
+            } else if (data.members) {
               setGroupMemberCount(data.members.length);
             }
           }}
@@ -1258,6 +1512,15 @@ export function ChatArea() {
         onClosePoll={handleClosePoll}
       />
 
+      {/* Message info (read by) */}
+      <MessageInfoSheet
+        message={infoMessage}
+        onClose={() => setInfoMessage(null)}
+        readSignal={infoReadSignal}
+        deleted={infoDeleted}
+        onMediaClick={handleMediaClickCb}
+      />
+
       {/* Media list sheet */}
       <MediaListSheet
         open={isMediaListOpen}
@@ -1274,6 +1537,9 @@ export function ChatArea() {
         isConnected={isConnected}
         replyToMessageId={replyMessageId}
         onSent={cancelReply}
+        isGroup={talkType === "GROUP"}
+        groupMembers={groupMembers}
+        currentChatuserId={chatuserId}
       />
 
       {/* Forward dialog */}
@@ -1371,5 +1637,33 @@ export function ChatArea() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+/**
+ * The Start screen's avatar: the photo, or initials when there's none or it
+ * fails to load. Plain <img> — never a blank circle.
+ */
+function StartAvatar({ src, name, className }: { src?: string; name?: string; className?: string }) {
+  // Remember WHICH url failed, so a new src gets a fresh try without an effect.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const initials =
+    (name || "")
+      .trim()
+      .split(/\s+/)
+      .map((w) => w[0])
+      .join("")
+      .toUpperCase()
+      .slice(0, 2) || "?";
+  return (
+    <span
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 font-semibold text-primary ${className || ""}`}
+    >
+      {src && failedSrc !== src ? (
+        <img src={src} alt={name || ""} className="h-full w-full object-cover" onError={() => setFailedSrc(src)} />
+      ) : (
+        initials
+      )}
+    </span>
   );
 }
